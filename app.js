@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -761,7 +761,7 @@ function applyUserChange(change) {
 // notes a password opens; the check cannot be turned back into the password.
 // ---------------------------------------------------------------------------
 const LOCK_KEY = 'hhnw-my-lock', NOTE_MODE_KEY = 'hhnw-note-mode', MODE_KEY = 'hhnw-modes';
-const PBKDF2_ROUNDS = 250000, AUTO_LOCK_MS = 5 * 60000, MAX_LOCKED = 32000;
+const PBKDF2_ROUNDS = 250000, MAX_LOCKED = 32000;
 function b64(bytes) {
   let text = '';
   for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -793,9 +793,27 @@ function knownLocks() {
   }
   return locks;
 }
+// Once opened, personal items stay open on this device until midnight (or until Lock), even when the app
+// is closed: the keys are kept in this device's storage as keys that cannot be read out, never the password.
+let vaultUntil = 0;
+const midnight = () => { const date = new Date(); date.setHours(24, 0, 0, 0); return date.getTime(); };
 function openVault(locks, primary) {
   vault = {locks: new Map(locks.map(lock => [lock.salt, lock])), primary};
+  vaultUntil = midnight();
   localStorage.setItem(LOCK_KEY, primary.salt + '.' + primary.check);
+  store('readwrite', 'vault', {until: vaultUntil, primary: primary.salt, locks}).catch(() => {});
+}
+async function restoreVault() {
+  try {
+    const saved = await store('readonly', 'vault');
+    if (!saved) return;
+    if (!(saved.until > Date.now()) || !saved.locks?.length) { await store('readwrite', 'vault', undefined); return; }
+    vault = {locks: new Map(saved.locks.map(lock => [lock.salt, lock])), primary: saved.locks.find(lock => lock.salt === saved.primary) || saved.locks[0]};
+    vaultUntil = saved.until;
+  } catch { /* stays locked */ }
+}
+function lockIfLate() {
+  if (vault && Date.now() >= vaultUntil) lockNotes();
 }
 // Opens every lock this password fits (the same password set up on two phones makes two locks).
 async function unlockNotes(password) {
@@ -815,10 +833,12 @@ async function startNotes(password) {
   openVault([lock], lock);
 }
 // Takes opened personal items off the page, not just out of sight.
-const clearLists = (within = document) => within.querySelectorAll('#noteList,#workList,#routineList,#scheduleList,#routineSummary,#todayLine')
+const clearLists = (within = document) => within.querySelectorAll('[data-part=list],[data-part=summary],[data-part=today]')
   .forEach(element => element.replaceChildren());
 function lockNotes() {
   vault = null;
+  vaultUntil = 0;
+  store('readwrite', 'vault', undefined).catch(() => {});
   openedNotes.clear();
   clearLists();
   lockPrepared = false;
@@ -913,6 +933,7 @@ const ICONS = {
   gear: ['C12 12 3', 'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'],
   pin: ['M9 3h6l-1 6 3 3H7l3-3z', 'M12 12v9'],
   lock: ['R5 11 14 10', 'M8 11V7a4 4 0 0 1 8 0v4'],
+  unlock: ['R5 11 14 10', 'M8 11V7a4 4 0 0 1 7.7-1.5'],
   check: ['M5 12l5 5 9-10'],
   done: ['C12 12 9', 'M8 12l3 3 5-6'],
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8', 'M10 20a2 2 0 0 0 4 0'],
@@ -976,8 +997,10 @@ function chips(container, options, selected, choose) {
   container.replaceChildren(...options.map(option => h('button', {type: 'button', class: 'chip',
     'aria-pressed': String(option === selected), onclick: () => choose(option)}, option)));
 }
-const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', mode: savedModes(), noteFilter: 'All', workList: 'pending', workFilter: 'All',
-  routineFilter: 'All', showEarlier: false, freshNotes: new Set(), fresh: {works: new Map(), routines: new Map(), schedules: new Map()}};
+const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', mode: savedModes(), panes: {}, freshNotes: new Set(),
+  fresh: {works: new Map(), routines: new Map(), schedules: new Map()}};
+// Each list (shared and mine, in every tab) keeps its own filter, Pending/Completed choice and "earlier months".
+const paneState = (tab, mode) => (ui.panes[tab + '.' + mode] ||= {filter: 'All', list: 'pending', earlier: false});
 // Shared or My, for each tab. Older versions kept only the Notes choice.
 function savedModes() {
   let modes = {};
@@ -985,31 +1008,47 @@ function savedModes() {
   if (!modes.notes && localStorage.getItem(NOTE_MODE_KEY) === 'mine') modes.notes = 'mine';
   return modes;
 }
-const isMineMode = tab => ui.mode[tab] === 'mine';
+// Each device can hide the My list of any tab (Settings). Nothing is deleted; the tab then shows only the shared list.
+const HIDE_MINE_KEY = 'hhnw-hide-mine';
+function hiddenMine() {
+  try { return new Set(JSON.parse(localStorage.getItem(HIDE_MINE_KEY) || '[]')); } catch { return new Set(); }
+}
+const mineShown = tab => !hiddenMine().has(tab);
+const isMineMode = tab => ui.mode[tab] === 'mine' && mineShown(tab);
 function setMode(tab, mode) {
   ui.mode[tab] = mode;
   localStorage.setItem(MODE_KEY, JSON.stringify(ui.mode));
   localStorage.removeItem(NOTE_MODE_KEY);
-  const search = $('view-' + tab).querySelector('input[type=search]');
-  if (search) search.value = '';
   render();
 }
 const setNoteMode = mode => setMode('notes', mode);
-// Draws the Shared / My switch of a tab, and the lock form when My is chosen and locked.
-// Returns {mine, locked}; when locked, the rest of the tab is hidden.
+// Each tab has two lists: shared and mine. Phones show the one chosen with the Shared / My switch;
+// wider screens show both side by side (see the CSS). The lock form sits in the My list while locked.
+const paneOf = (tab, mode) => $('view-' + tab).querySelector('[data-pane=' + mode + ']');
+const part = (pane, name) => pane.querySelector('[data-part=' + name + ']');
+const listIn = (tab, mode = isMineMode(tab) ? 'mine' : 'shared') => part(paneOf(tab, mode), 'list');
+const isWide = () => matchMedia('(min-width:760px)').matches;
+const tapPlus = () => isWide() ? 'Use Add' : 'Tap +';
 function showMode(tab) {
-  const view = $('view-' + tab), mine = isMineMode(tab), locked = mine && !vault;
+  const view = $('view-' + tab), mine = isMineMode(tab), minePane = paneOf(tab, 'mine');
+  view.classList.toggle('no-mine', !mineShown(tab));
   for (const button of view.querySelectorAll('.mode-seg button')) button.setAttribute('aria-pressed', String((button.dataset.mode === 'mine') === mine));
-  view.querySelector('.mine-bar').hidden = !mine || locked;
-  view.querySelector('.view-body').hidden = locked;
+  for (const pane of view.querySelectorAll('.pane')) pane.classList.toggle('active', (pane.dataset.pane === 'mine') === mine);
+  view.classList.toggle('mine-mode', mine);
+  minePane.querySelector('.mine-bar').hidden = !vault;
+  minePane.querySelector('.pane-body').hidden = !vault;
+  minePane.querySelector('.pane-add').hidden = !vault;
   const form = $('lockForm');
-  if (locked) {
-    clearLists(view);
-    if (form.parentElement !== view) view.querySelector('.view-body').before(form);
-    if (!lockPrepared) prepareLock();
+  if (!mineShown(tab)) {
+    clearLists(minePane);
+    if (form.parentElement === minePane) form.hidden = true;
+  } else if (!vault) {
+    clearLists(minePane);
+    if (form.parentElement !== minePane) minePane.querySelector('.pane-body').before(form);
+    // A new-password form turns into the open form once this person's items arrive from another phone.
+    if (!lockPrepared || (lockIsNew && !lockChosenNew && knownLocks().size)) prepareLock();
     form.hidden = false;
-  } else if (form.parentElement === view) form.hidden = true;
-  return {mine, locked};
+  } else if (form.parentElement === minePane) form.hidden = true;
 }
 const emptyMine = text => stillOpening ? h('p', {class: 'empty'}, 'Opening…') : h('p', {class: 'empty'}, text);
 const listOf = name => book?.lists[name] ?? LISTS.find(([title]) => title === name)?.[1] ?? [];
@@ -1063,27 +1102,26 @@ const freshTag = (tab, id) => {
 };
 
 function renderNotes() {
-  const {mine, locked} = showMode('notes');
-  $('noteChips').hidden = mine;
-  $('noteSearch').placeholder = mine ? 'Search my notes' : 'Search notes';
-  $('noteSearch').setAttribute('aria-label', $('noteSearch').placeholder);
-  if (locked) return;
-  if (mine) { renderMyNotes(); return; }
+  showMode('notes');
+  drawNotes(paneOf('notes', 'shared'), paneState('notes', 'shared'));
+  if (vault && mineShown('notes')) renderMyNotes(paneOf('notes', 'mine'));
+}
+function drawNotes(pane, st) {
   const today = todayIso();
-  const query = $('noteSearch').value.trim().toLowerCase();
+  const query = part(pane, 'search').value.trim().toLowerCase();
   const categories = [...new Set([...listOf('Note categories'), ...book.data.Notes.map(note => note.category).filter(Boolean)])];
   const options = ['All', ...categories, 'Hidden'];
-  if (!options.includes(ui.noteFilter)) ui.noteFilter = 'All';
-  chips($('noteChips'), options, ui.noteFilter, option => { ui.noteFilter = option; renderNotes(); });
+  if (!options.includes(st.filter)) st.filter = 'All';
+  chips(part(pane, 'chips'), options, st.filter, option => { st.filter = option; renderNotes(); });
   const hidden = note => isIso(note.expires) && note.expires < today;
-  const notes = book.data.Notes.filter(note => (ui.noteFilter === 'Hidden' ? hidden(note) : !hidden(note) &&
-    (ui.noteFilter === 'All' || note.category === ui.noteFilter)) && matches(note, query, ['title', 'details', 'category', 'by']))
+  const notes = book.data.Notes.filter(note => (st.filter === 'Hidden' ? hidden(note) : !hidden(note) &&
+    (st.filter === 'All' || note.category === st.filter)) && matches(note, query, ['title', 'details', 'category', 'by']))
     .sort((a, b) => (b.pinned === 'Yes') - (a.pinned === 'Yes') || String(b.date || '').localeCompare(String(a.date || '')) ||
       idNumber(b.id, 'N') - idNumber(a.id, 'N'));
-  const list = $('noteList');
+  const list = part(pane, 'list');
   if (!notes.length) {
     list.replaceChildren(h('p', {class: 'empty'}, query ? 'No notes match your search.' :
-      ui.noteFilter === 'Hidden' ? 'Notes past their “Hide after” date show here.' : 'No notes yet. Tap + to write one.'));
+      st.filter === 'Hidden' ? 'Notes past their “Hide after” date show here.' : 'No notes yet. ' + tapPlus() + ' to write one.'));
     return;
   }
   const noteCard = note => card(() => openNote(note),
@@ -1105,8 +1143,10 @@ function renderNotes() {
 
 let lockPrepared = false, lockIsNew = false;
 const localDay = time => { const date = new Date(time); return Number.isNaN(date.getTime()) ? '' : date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); };
+let lockChosenNew = false;
 function prepareLock(startNew) {
   lockPrepared = true;
+  lockChosenNew = startNew === true;
   lockIsNew = startNew ?? knownLocks().size === 0;
   $('lockH').textContent = lockIsNew ? 'Set a password for your personal items' : 'Your personal items are locked';
   $('lockRepeatBox').hidden = !lockIsNew;
@@ -1117,14 +1157,15 @@ function prepareLock(startNew) {
   $('lockError').textContent = '';
   $('lockRepeat').value = '';
 }
-function renderMyNotes() {
-  const query = $('noteSearch').value.trim().toLowerCase();
+function renderMyNotes(pane) {
+  part(pane, 'chips').hidden = true;
+  const query = part(pane, 'search').value.trim().toLowerCase();
   const notes = myItems('note').map(({row, item}) => ({row, note: item}));
   const shown = notes.filter(({note}) => note.broken || !query || [note.t, note.d].some(text => String(text || '').toLowerCase().includes(query)))
     .sort((a, b) => Boolean(b.note.p) - Boolean(a.note.p) || String(b.note.u || '').localeCompare(String(a.note.u || '')));
-  const list = $('noteList');
+  const list = part(pane, 'list');
   if (!shown.length) {
-    list.replaceChildren(query ? h('p', {class: 'empty'}, 'None of your notes match your search.') : emptyMine('No personal notes yet. Tap + to write one. Only you can read them.'));
+    list.replaceChildren(query ? h('p', {class: 'empty'}, 'None of your notes match your search.') : emptyMine('No personal notes yet. ' + tapPlus() + ' to write one. Only you can read them.'));
     return;
   }
   const mineCard = ({row, note}) => note.broken
@@ -1164,37 +1205,40 @@ function myWorks() {
   return {pending: works.filter(work => !work.completedOn), completed: works.filter(work => work.completedOn)};
 }
 function renderWorks() {
-  const {mine, locked} = showMode('works');
-  if (locked) return;
-  const query = $('workSearch').value.trim().toLowerCase();
-  $('workSearch').placeholder = mine ? 'Search my works' : 'Search works';
-  $('workSearch').setAttribute('aria-label', $('workSearch').placeholder);
+  showMode('works');
+  drawWorks(paneOf('works', 'shared'), false);
+  if (vault && mineShown('works')) drawWorks(paneOf('works', 'mine'), true);
+}
+function drawWorks(pane, mine) {
+  const st = paneState('works', mine ? 'mine' : 'shared');
+  const query = part(pane, 'search').value.trim().toLowerCase();
   const fields = ['id', 'description', 'type', 'location', 'status', 'assignedTo', 'updates', 'finalRemark', 'doneBy'];
   const personal = mine ? myWorks() : null;
   const pendingWorks = mine ? personal.pending : book.data.Works, completed = mine ? personal.completed : book.data.Completed;
-  $('segPending').textContent = 'Pending · ' + pendingWorks.length;
-  $('segCompleted').textContent = 'Completed · ' + completed.length;
-  $('segPending').setAttribute('aria-pressed', String(ui.workList === 'pending'));
-  $('segCompleted').setAttribute('aria-pressed', String(ui.workList === 'completed'));
-  const list = $('workList');
-  if (ui.workList === 'pending') {
+  const pendingButton = part(pane, 'seg').querySelector('[data-list=pending]'), completedButton = part(pane, 'seg').querySelector('[data-list=completed]');
+  pendingButton.textContent = 'Pending · ' + pendingWorks.length;
+  completedButton.textContent = 'Completed · ' + completed.length;
+  pendingButton.setAttribute('aria-pressed', String(st.list === 'pending'));
+  completedButton.setAttribute('aria-pressed', String(st.list === 'completed'));
+  const list = part(pane, 'list');
+  if (st.list === 'pending') {
     const today = todayIso();
     const types = [...new Set(pendingWorks.map(work => work.type).filter(Boolean))];
     const options = ['All', 'Urgent', 'Overdue', ...types];
-    if (!options.includes(ui.workFilter)) ui.workFilter = 'All';
-    $('workChips').hidden = false;
-    chips($('workChips'), options, ui.workFilter, option => { ui.workFilter = option; renderWorks(); });
-    const works = pendingWorks.filter(work => matches(work, query, fields) && (ui.workFilter === 'All' ||
-      (ui.workFilter === 'Urgent' && work.priority === 'Urgent') || (ui.workFilter === 'Overdue' && isIso(work.due) && work.due < today) ||
-      work.type === ui.workFilter))
+    if (!options.includes(st.filter)) st.filter = 'All';
+    part(pane, 'chips').hidden = false;
+    chips(part(pane, 'chips'), options, st.filter, option => { st.filter = option; renderWorks(); });
+    const works = pendingWorks.filter(work => matches(work, query, fields) && (st.filter === 'All' ||
+      (st.filter === 'Urgent' && work.priority === 'Urgent') || (st.filter === 'Overdue' && isIso(work.due) && work.due < today) ||
+      work.type === st.filter))
       .sort((a, b) => priorityRank(a) - priorityRank(b) || (isIso(a.due) && a.due < today ? 0 : 1) - (isIso(b.due) && b.due < today ? 0 : 1) ||
         (isIso(a.due) ? a.due : '9999').localeCompare(isIso(b.due) ? b.due : '9999') || idNumber(a.id, 'W') - idNumber(b.id, 'W'));
-    list.replaceChildren(works.length ? h('div', {class: 'list'}, works.map(workCard)) : query || ui.workFilter !== 'All' ?
-      h('p', {class: 'empty'}, 'No pending works match.') : mine ? emptyMine('No personal works pending. Tap + to add one. Only you can see them.') :
-      h('p', {class: 'empty'}, 'No pending works. Tap + to add one.'));
+    list.replaceChildren(works.length ? h('div', {class: 'list'}, works.map(workCard)) : query || st.filter !== 'All' ?
+      h('p', {class: 'empty'}, 'No pending works match.') : mine ? emptyMine('No personal works pending. ' + tapPlus() + ' to add one. Only you can see them.') :
+      h('p', {class: 'empty'}, 'No pending works. ' + tapPlus() + ' to add one.'));
     return;
   }
-  $('workChips').hidden = true;
+  part(pane, 'chips').hidden = true;
   const done = completed.filter(work => matches(work, query, fields))
     .sort((a, b) => String(b.completedOn || '').localeCompare(String(a.completedOn || '')) || idNumber(b.id, 'W') - idNumber(a.id, 'W'));
   if (!done.length) { list.replaceChildren(h('p', {class: 'empty'}, query ? 'No completed works match.' : 'Completed works show here.')); return; }
@@ -1236,31 +1280,35 @@ function dueText(routine, today) {
 function routinesDue() {
   if (!book) return 0;
   const today = todayIso();
-  return [...book.data.Routines, ...myRecords('routine')].filter(routine => ['overdue', 'soon'].includes(routineState(routine, today))).length;
+  return [...book.data.Routines, ...(mineShown('routines') ? myRecords('routine') : [])].filter(routine => ['overdue', 'soon'].includes(routineState(routine, today))).length;
 }
 // A personal routine keeps its own done log inside its lock.
 const ROUTINE_LOG_LIMIT = 36;
 function renderRoutines() {
-  const {mine, locked} = showMode('routines');
-  if (locked) return;
+  showMode('routines');
+  drawRoutines(paneOf('routines', 'shared'), false);
+  if (vault && mineShown('routines')) drawRoutines(paneOf('routines', 'mine'), true);
+}
+function drawRoutines(pane, mine) {
+  const st = paneState('routines', mine ? 'mine' : 'shared');
   const today = todayIso(), month = monthKey(today);
   const routines = mine ? myRecords('routine') : book.data.Routines;
   const log = mine ? routines.flatMap(routine => (routine.log || []).map(entry => ({...entry, task: routine.task, type: routine.type}))) : book.data['Routine log'];
   const typeOf = entry => entry.type ?? routines.find(routine => routine.id === entry.routineId)?.type;
   const types = [...new Set([...listOf('Routine types'), ...routines.map(routine => routine.type).filter(Boolean)])];
   const options = ['All', ...types];
-  if (!options.includes(ui.routineFilter)) ui.routineFilter = 'All';
-  chips($('routineChips'), options, ui.routineFilter, option => { ui.routineFilter = option; renderRoutines(); });
-  const shown = routines.filter(routine => ui.routineFilter === 'All' || routine.type === ui.routineFilter);
+  if (!options.includes(st.filter)) st.filter = 'All';
+  chips(part(pane, 'chips'), options, st.filter, option => { st.filter = option; renderRoutines(); });
+  const shown = routines.filter(routine => st.filter === 'All' || routine.type === st.filter);
   const doneThisMonth = log.filter(entry => isIso(entry.date) && monthKey(entry.date) === month &&
-    (ui.routineFilter === 'All' || typeOf(entry) === ui.routineFilter))
+    (st.filter === 'All' || typeOf(entry) === st.filter))
     .sort((a, b) => b.date.localeCompare(a.date));
   const groups = {overdue: [], soon: [], later: [], paused: []};
   for (const routine of shown) groups[routineState(routine, today)].push(routine);
   for (const list of Object.values(groups)) list.sort((a, b) => String(a.nextDue || '9999').localeCompare(String(b.nextDue || '9999')));
   const toDo = groups.overdue.length + groups.soon.length;
   const share = doneThisMonth.length + toDo ? Math.round(100 * doneThisMonth.length / (doneThisMonth.length + toDo)) : 0;
-  $('routineSummary').replaceChildren(h('p', {}, monthName(month) + ' · ', h('b', {}, doneThisMonth.length + ' done'), ' · ', h('b', {}, toDo + ' to do')),
+  part(pane, 'summary').replaceChildren(h('p', {}, monthName(month) + ' · ', h('b', {}, doneThisMonth.length + ' done'), ' · ', h('b', {}, toDo + ' to do')),
     h('div', {class: 'bar', 'aria-hidden': 'true'}, h('i', {style: 'width:' + share + '%'})));
   const routineCard = routine => {
     const state = routineState(routine, today);
@@ -1284,28 +1332,31 @@ function renderRoutines() {
       h('div', {}, h('p', {}, entry.task || entry.routineId), h('p', {}, ['Done ' + showDate(entry.date), entry.by ? 'by ' + entry.by : '', money(entry.amount)]
         .filter(Boolean).join(' · ')))))));
   }
-  $('routineList').replaceChildren(...(content.length ? content : [ui.routineFilter !== 'All' ? h('p', {class: 'empty'}, 'No routines of this type.') :
-    mine ? emptyMine('No personal routines yet. Tap + to add your own bills or reminders that repeat. Only you can see them.') :
-    h('p', {class: 'empty'}, 'No routines yet. Tap + to add bills, cleaning or reminders that repeat.')]));
+  part(pane, 'list').replaceChildren(...(content.length ? content : [st.filter !== 'All' ? h('p', {class: 'empty'}, 'No routines of this type.') :
+    mine ? emptyMine('No personal routines yet. ' + tapPlus() + ' to add your own bills or reminders that repeat. Only you can see them.') :
+    h('p', {class: 'empty'}, 'No routines yet. ' + tapPlus() + ' to add bills, cleaning or reminders that repeat.')]));
 }
 
 const scheduleEnd = entry => isIso(entry.end) && entry.end > entry.start ? entry.end : entry.start;
 function renderSchedules() {
-  const {mine, locked} = showMode('schedules');
-  $('shareSchedules').hidden = mine;
-  if (locked) return;
+  showMode('schedules');
+  drawSchedules(paneOf('schedules', 'shared'), false);
+  if (vault && mineShown('schedules')) drawSchedules(paneOf('schedules', 'mine'), true);
+}
+function drawSchedules(pane, mine) {
+  const st = paneState('schedules', mine ? 'mine' : 'shared');
   const today = todayIso(), thisMonth = monthKey(today);
   const all = mine ? myRecords('schedule') : book.data.Schedules;
   const entries = all.filter(entry => isIso(entry.start)).sort((a, b) => a.start.localeCompare(b.start) ||
     String(a.time || '').localeCompare(String(b.time || '')));
   const undated = all.filter(entry => !isIso(entry.start));
   const todays = entries.filter(entry => entry.start <= today && scheduleEnd(entry) >= today && entry.status !== 'Cancelled');
-  $('todayLine').replaceChildren(h('b', {}, 'Today, ' + showDate(today, {weekday: true}) + ': '),
+  part(pane, 'today').replaceChildren(h('b', {}, 'Today, ' + showDate(today, {weekday: true}) + ': '),
     todays.length ? todays.map(entry => entry.title).join(', ') : 'nothing scheduled.');
   const earlier = entries.filter(entry => monthKey(entry.start) < thisMonth && scheduleEnd(entry) < today);
-  $('showEarlier').hidden = !earlier.length;
-  $('showEarlier').textContent = ui.showEarlier ? 'Hide earlier months' : 'Show earlier months (' + earlier.length + ')';
-  const shown = entries.filter(entry => ui.showEarlier || !earlier.includes(entry));
+  part(pane, 'earlier').hidden = !earlier.length;
+  part(pane, 'earlier').textContent = st.earlier ? 'Hide earlier months' : 'Show earlier months (' + earlier.length + ')';
+  const shown = entries.filter(entry => st.earlier || !earlier.includes(entry));
   const groups = new Map();
   for (const entry of shown) {
     const key = monthKey(entry.start);
@@ -1338,14 +1389,14 @@ function renderSchedules() {
   const content = [...groups].flatMap(([key, items]) => [h('h2', {class: 'month-head'}, monthName(key)), h('div', {class: 'list'}, items.map(scheduleCard))]);
   if (undated.length) content.push(h('h2', {class: 'month-head'}, 'Date not clear'), h('div', {class: 'list'}, undated.map(entry =>
     card(() => openSchedule(entry), titleButton(entry.title || '(No title)'), h('p', {class: 'meta'}, 'Date in Excel: ' + (entry.start || 'empty'))))));
-  $('scheduleList').replaceChildren(...(content.length ? content : [mine ? emptyMine('No personal schedules yet. Tap + to add one. Only you can see them.') :
-    h('p', {class: 'empty'}, 'No programs or events yet. Tap + to add one.')]));
+  part(pane, 'list').replaceChildren(...(content.length ? content : [mine ? emptyMine('No personal schedules yet. ' + tapPlus() + ' to add one. Only you can see them.') :
+    h('p', {class: 'empty'}, 'No programs or events yet. ' + tapPlus() + ' to add one.')]));
 }
 
 // Orange: new or changed by others since you last looked. Grey: works pending, routines due.
 function renderBadges() {
   const fresh = {notes: unseenNotes().length, works: activity('works').size, routines: activity('routines').size, schedules: activity('schedules').size};
-  const other = {works: book ? book.data.Works.length + myWorks().pending.length : 0, routines: routinesDue()};
+  const other = {works: book ? book.data.Works.length + (mineShown('works') ? myWorks().pending.length : 0) : 0, routines: routinesDue()};
   for (const button of document.querySelectorAll('[data-tab]')) {
     const tab = button.dataset.tab;
     button.setAttribute('aria-current', tab === ui.view ? 'page' : 'false');
@@ -1373,6 +1424,7 @@ function render() {
   $('fab').hidden = mineView && !vault;
   $('fab').title = $('fab').getAttribute('aria-label');
   renderBadges();
+  showLockToggle();
   const people = new Set([...listOf('People'), myName(), ...book.data.Works.map(work => work.assignedTo),
     ...book.data.Completed.map(work => work.doneBy)].filter(Boolean));
   $('people').replaceChildren(...[...people].sort().map(name => h('option', {value: name})));
@@ -1449,7 +1501,7 @@ function openNote(note = null) {
   $('noteH').textContent = note ? 'Note ' + (note.id || '') : 'New note';
   $('nTitle').value = note?.title ?? '';
   $('nDetails').value = note?.details ?? '';
-  fillSelect($('nCategory'), listOf('Note categories'), note?.category ?? (ui.noteFilter !== 'All' && ui.noteFilter !== 'Hidden' ? ui.noteFilter : ''));
+  fillSelect($('nCategory'), listOf('Note categories'), note?.category ?? (!['All', 'Hidden'].includes(paneState('notes', 'shared').filter) ? paneState('notes', 'shared').filter : ''));
   $('nDate').value = isIso(note?.date) ? note.date : note ? '' : todayIso();
   $('nBy').value = note ? note.by ?? '' : myName();
   $('nExpires').value = isIso(note?.expires) ? note.expires : '';
@@ -1526,12 +1578,9 @@ $('lockForm').addEventListener('submit', async event => {
 });
 $('lockStartNew').onclick = () => { prepareLock(true); $('lockRepeat').focus(); };
 for (const button of document.querySelectorAll('.lock-now')) button.onclick = () => lockNotes();
-// Personal items lock themselves when the app has been in the background for a while.
-let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
-  else if (vault && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) lockNotes();
-});
+// Personal items lock themselves at midnight.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lockIfLate(); });
+setInterval(lockIfLate, 60000);
 
 let editingWork = null, workMine = false;
 // Which open form is changing a personal item (closed when the items are locked).
@@ -1675,7 +1724,7 @@ function openRoutine(routine = null, mine = routine ? Boolean(routine.mine) : is
   $('rMine').hidden = !mine;
   $('routineH').textContent = mine ? (routine ? 'My routine' : 'Add a personal routine') : routine ? 'Routine ' + (routine.id || '') : 'Add a routine';
   $('rTask').value = routine?.task ?? '';
-  fillSelect($('rType'), listOf('Routine types'), routine?.type ?? (ui.routineFilter !== 'All' ? ui.routineFilter : ''));
+  fillSelect($('rType'), listOf('Routine types'), routine?.type ?? (paneState('routines', mine ? 'mine' : 'shared').filter !== 'All' ? paneState('routines', mine ? 'mine' : 'shared').filter : ''));
   fillSelect($('rRepeats'), REPEATS.filter(option => option !== 'No'), routine?.repeats || 'Every month');
   $('rDue').value = isIso(routine?.nextDue) ? routine.nextDue : '';
   $('rRemind').value = typeof routine?.remind === 'number' ? routine.remind : 3;
@@ -1862,6 +1911,8 @@ function openSettings(askName = false) {
   showAccount();
   $('appVersion').textContent = 'App version ' + APP_VERSION + '.';
   showPush();
+  const hidden = hiddenMine();
+  for (const input of $('mineShow').querySelectorAll('input')) input.checked = !hidden.has(input.value);
   $('settingsError').textContent = '';
   renderListButtons();
   if (!$('settingsDialog').open) $('settingsDialog').showModal();
@@ -1950,6 +2001,11 @@ async function changePush(task, busyText) {
 }
 $('pushOn').onchange = () => changePush(() => $('pushOn').checked ? pushSubscribe(pushSettings()?.topics || PUSH_TOPICS) : pushUnsubscribe(),
   $('pushOn').checked ? 'Turning on…' : 'Turning off…');
+$('mineShow').onchange = () => {
+  const hide = [...$('mineShow').querySelectorAll('input:not(:checked)')].map(input => input.value);
+  localStorage.setItem(HIDE_MINE_KEY, JSON.stringify(hide));
+  if (book) render();
+};
 $('pushTopics').onchange = () => {
   const topics = [...$('pushTopics').querySelectorAll('input:checked')].map(input => input.value);
   if (!topics.length) { showPush(); $('pushState').textContent = 'Keep at least one ticked, or turn notifications off.'; return; }
@@ -2100,6 +2156,15 @@ $('settingsBtn').onclick = () => openSettings();
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
 }
+// The My list of each tab starts as a copy of the shared one.
+for (const view of document.querySelectorAll('.view')) {
+  const shared = view.querySelector('[data-pane=shared] .pane-body'), mine = view.querySelector('[data-pane=mine] .pane-body');
+  mine.replaceChildren(...[...shared.children].map(child => child.cloneNode(true)));
+  for (const input of mine.querySelectorAll('input[type=search]')) {
+    input.placeholder = input.placeholder.replace('Search ', 'Search my ');
+    input.setAttribute('aria-label', input.placeholder);
+  }
+}
 for (const holder of document.querySelectorAll('[data-icon]')) holder.prepend(icon(holder.dataset.icon, holder.dataset.icon === 'search' ? 18 : 22));
 $('fab').append(icon('plus', 26));
 for (const group of document.querySelectorAll('.mode-seg')) {
@@ -2107,16 +2172,48 @@ for (const group of document.querySelectorAll('.mode-seg')) {
   group.querySelector('[data-mode=mine]').prepend(icon('lock', 16));
 }
 for (const bar of document.querySelectorAll('.mine-bar')) bar.prepend(icon('lock', 16));
-$('fab').onclick = () => {
-  if (isMineMode(ui.view) && !vault) { $('lockPassword').focus(); return; }
-  ({notes: () => isMineMode('notes') ? openMine() : openNote(), works: () => openWork(), routines: () => openRoutine(), schedules: () => openSchedule()})[ui.view]();
+// The small padlock at the top: open (tap to lock) or locked (tap to type the password).
+function showLockToggle() {
+  const button = $('lockToggle'), tabs = ['notes', 'works', 'routines', 'schedules'].filter(mineShown);
+  button.hidden = !book || !tabs.length;
+  const label = vault ? 'Personal items are open until midnight. Tap to lock them.' : 'Personal items are locked. Tap to open them.';
+  if (button.dataset.open === String(Boolean(vault)) && button.firstChild) return;
+  button.dataset.open = String(Boolean(vault));
+  button.classList.toggle('open', Boolean(vault));
+  button.replaceChildren(icon(vault ? 'unlock' : 'lock', 20));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+$('lockToggle').onclick = () => {
+  if (vault) { lockNotes(); status('Personal items locked.'); return; }
+  const tab = mineShown(ui.view) ? ui.view : ['notes', 'works', 'routines', 'schedules'].find(mineShown);
+  if (!tab) return;
+  if (ui.view !== tab) showView(tab);
+  setMode(tab, 'mine');
+  $('lockForm').scrollIntoView({block: 'center'});
+  $('lockPassword').focus();
 };
+function addItem(tab, mine) {
+  if (mine && !vault) { $('lockPassword').focus(); return; }
+  ({notes: () => mine ? openMine() : openNote(), works: () => openWork(null, mine), routines: () => openRoutine(null, mine),
+    schedules: () => openSchedule(null, mine)})[tab]();
+}
+$('fab').onclick = () => addItem(ui.view, isMineMode(ui.view));
+const RENDER = {notes: () => renderNotes(), works: () => renderWorks(), routines: () => renderRoutines(), schedules: () => renderSchedules()};
+for (const pane of document.querySelectorAll('.pane')) {
+  const tab = pane.closest('.view').id.replace('view-', ''), mode = pane.dataset.pane;
+  part(pane, 'search')?.addEventListener('input', () => RENDER[tab]());
+  for (const button of pane.querySelectorAll('[data-list]')) button.onclick = () => { paneState(tab, mode).list = button.dataset.list; renderWorks(); };
+  const earlier = part(pane, 'earlier');
+  if (earlier) earlier.onclick = () => { const st = paneState(tab, mode); st.earlier = !st.earlier; renderSchedules(); };
+  const add = pane.querySelector('.pane-add');
+  add.prepend(icon('plus', 16));
+  add.onclick = () => addItem(tab, mode === 'mine');
+  if (mode === 'mine') pane.querySelector('.pane-head h2').prepend(icon('lock', 16));
+}
+// Wide or narrow decides what the empty lists say (Tap + or Use Add).
+matchMedia('(min-width:760px)').addEventListener('change', () => { if (book) render(); });
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => showView(button.dataset.tab)));
-$('segPending').onclick = () => { ui.workList = 'pending'; renderWorks(); };
-$('segCompleted').onclick = () => { ui.workList = 'completed'; renderWorks(); };
-$('noteSearch').addEventListener('input', () => renderNotes());
-$('workSearch').addEventListener('input', () => renderWorks());
-$('showEarlier').onclick = () => { ui.showEarlier = !ui.showEarlier; renderSchedules(); };
 
 // ---------------------------------------------------------------------------
 // Microsoft sign-in (authorization code flow with PKCE; no passwords or secrets are kept in this app)
@@ -2479,6 +2576,7 @@ async function start() {
     if (!signInMessage && await renewSignInSilently()) { status('Renewing your Microsoft sign-in…'); return; }
   }
   needsSignIn = !localStorage.getItem(AUTH_KEY);
+  if (!needsSignIn) await restoreVault();
   try {
     base = await store('readonly', 'base') ?? null;
     pending = await store('readonly', 'pending') ?? [];

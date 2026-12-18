@@ -30,12 +30,13 @@ button{cursor:pointer}
 .badge{border:0;border-radius:999px;padding:4px 12px;min-height:32px;font-size:12px;font-weight:600;background:var(--green-bg);color:var(--green)}
 .badge[data-state=pending],.badge[data-state=saving],.badge[data-state=offline],.badge[data-state=signin]{background:var(--amber-bg);color:var(--amber)}
 .badge[data-state=error]{background:#FDE7E5;color:#8E1B12}
+.icon-btn.open{background:var(--tint);border-color:#B7D3CE;color:var(--accent-d)}
 .icon-btn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:#fff;display:grid;place-items:center;padding:0;color:var(--ink2)}
 #status{max-width:760px;margin:0 auto;padding:2px 16px 0;font-size:13px;color:var(--muted)}
 #status:empty{display:none}
 .alert{max-width:728px;margin:8px auto 0;display:flex;gap:10px;align-items:flex-start;background:#FDE7E5;color:#8E1B12;border-radius:12px;padding:10px 12px;font-size:14px}
 .alert p{flex:1;white-space:pre-wrap}
-@media (max-width:760px){.alert{margin:8px 16px 0}}
+@media (max-width:1280px){.alert{margin:8px 16px 0}}
 main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-inset-bottom))}
 .view-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 12px}
 .view-title{font-size:28px;font-weight:700;letter-spacing:-.01em}
@@ -99,6 +100,22 @@ main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-i
 .lock-box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:12px;margin-top:6px}
 .lock-box h2{font-size:18px;font-weight:700}
 .mine-bar{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 4px}
+/* Phones: one list at a time, chosen with the Shared / My switch. Wider screens: both side by side. */
+.pane-head{display:none}
+.pane:not(.active){display:none}
+@media (min-width:760px){
+  .top .topbar,#status,main{max-width:1280px}
+  .mode-seg,.fab{display:none!important}
+  .panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+  .pane:not(.active){display:block}
+  .pane-head{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .pane-head h2{font-size:17px;font-weight:700;margin-right:auto;display:flex;align-items:center;gap:6px}
+  .alert{max-width:1248px}
+}
+@media (max-width:759px){.mine-mode #shareSchedules{display:none}}
+.no-mine .mode-seg,.no-mine [data-pane=mine]{display:none!important}
+.no-mine [data-pane=shared]{display:block}
+@media (min-width:760px){.no-mine .panes{display:block;max-width:760px}}
 .mine-bar span{flex:1}
 .welcome{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;display:grid;gap:12px;margin-top:12px}
 .welcome h1{font-size:22px}
@@ -152,6 +169,7 @@ dialog h2{font-size:20px;font-weight:700}
 <div class="top"><div class="topbar">
  <span class="appname">HH Notes &amp; Works</span>
  <button type="button" id="fileState" class="badge" hidden></button>
+ <button type="button" id="lockToggle" class="icon-btn" hidden></button>
  <button type="button" id="settingsBtn" class="icon-btn" aria-label="Settings" title="Settings"></button>
 </div></div>
 <p id="status" role="status">Loading…</p>
@@ -168,11 +186,20 @@ dialog h2{font-size:20px;font-weight:700}
    <button type="button" data-mode="shared" aria-pressed="true">Shared notes</button>
    <button type="button" data-mode="mine" aria-pressed="false">My notes</button>
   </div>
-  <div class="mine-bar" hidden><span>Only you can see these notes.</span><button type="button" class="btn small lock-now">Lock</button></div>
-  <div class="view-body">
-   <div class="search" data-icon="search"><input id="noteSearch" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
-   <div class="chips" id="noteChips" role="group" aria-label="Show notes"></div>
-   <div id="noteList"></div>
+  <div class="panes">
+   <div class="pane" data-pane="shared">
+    <div class="pane-head"><h2>Shared notes</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="pane-body">
+     <div class="search" data-icon="search"><input data-part="search" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
+     <div class="chips" data-part="chips" role="group" aria-label="Show notes"></div>
+     <div data-part="list"></div>
+    </div>
+   </div>
+   <div class="pane" data-pane="mine">
+    <div class="pane-head"><h2>My notes</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these notes. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-body"></div>
+   </div>
   </div>
  </section>
  <section id="view-works" class="view" hidden>
@@ -181,15 +208,24 @@ dialog h2{font-size:20px;font-weight:700}
    <button type="button" data-mode="shared" aria-pressed="true">Shared works</button>
    <button type="button" data-mode="mine" aria-pressed="false">My works</button>
   </div>
-  <div class="mine-bar" hidden><span>Only you can see these works.</span><button type="button" class="btn small lock-now">Lock</button></div>
-  <div class="view-body">
-  <div class="seg" role="group" aria-label="Work lists">
-   <button type="button" id="segPending" aria-pressed="true">Pending</button>
-   <button type="button" id="segCompleted" aria-pressed="false">Completed</button>
-  </div>
-  <div class="search" data-icon="search"><input id="workSearch" type="search" placeholder="Search works" aria-label="Search works" autocomplete="off"></div>
-  <div class="chips" id="workChips" role="group" aria-label="Show works"></div>
-  <div id="workList"></div>
+  <div class="panes">
+   <div class="pane" data-pane="shared">
+    <div class="pane-head"><h2>Shared works</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="pane-body">
+     <div class="seg" data-part="seg" role="group" aria-label="Work lists">
+      <button type="button" data-list="pending" aria-pressed="true">Pending</button>
+      <button type="button" data-list="completed" aria-pressed="false">Completed</button>
+     </div>
+     <div class="search" data-icon="search"><input data-part="search" type="search" placeholder="Search works" aria-label="Search works" autocomplete="off"></div>
+     <div class="chips" data-part="chips" role="group" aria-label="Show works"></div>
+     <div data-part="list"></div>
+    </div>
+   </div>
+   <div class="pane" data-pane="mine">
+    <div class="pane-head"><h2>My works</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these works. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-body"></div>
+   </div>
   </div>
  </section>
  <section id="view-routines" class="view" hidden>
@@ -198,11 +234,20 @@ dialog h2{font-size:20px;font-weight:700}
    <button type="button" data-mode="shared" aria-pressed="true">Shared routines</button>
    <button type="button" data-mode="mine" aria-pressed="false">My routines</button>
   </div>
-  <div class="mine-bar" hidden><span>Only you can see these routines.</span><button type="button" class="btn small lock-now">Lock</button></div>
-  <div class="view-body">
-  <div id="routineSummary" class="summary"></div>
-  <div class="chips" id="routineChips" role="group" aria-label="Show routines"></div>
-  <div id="routineList"></div>
+  <div class="panes">
+   <div class="pane" data-pane="shared">
+    <div class="pane-head"><h2>Shared routines</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="pane-body">
+     <div class="summary" data-part="summary"></div>
+     <div class="chips" data-part="chips" role="group" aria-label="Show routines"></div>
+     <div data-part="list"></div>
+    </div>
+   </div>
+   <div class="pane" data-pane="mine">
+    <div class="pane-head"><h2>My routines</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these routines. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-body"></div>
+   </div>
   </div>
  </section>
  <section id="view-schedules" class="view" hidden>
@@ -212,16 +257,25 @@ dialog h2{font-size:20px;font-weight:700}
    <button type="button" data-mode="shared" aria-pressed="true">Shared schedules</button>
    <button type="button" data-mode="mine" aria-pressed="false">My schedules</button>
   </div>
-  <div class="mine-bar" hidden><span>Only you can see these schedules.</span><button type="button" class="btn small lock-now">Lock</button></div>
-  <div class="view-body">
-  <p class="today" id="todayLine"></p>
-  <div id="scheduleList"></div>
-  <button type="button" class="btn more" id="showEarlier">Show earlier months</button>
+  <div class="panes">
+   <div class="pane" data-pane="shared">
+    <div class="pane-head"><h2>Shared schedules</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="pane-body">
+     <p class="today" data-part="today"></p>
+     <div data-part="list"></div>
+     <button type="button" class="btn more" data-part="earlier">Show earlier months</button>
+    </div>
+   </div>
+   <div class="pane" data-pane="mine">
+    <div class="pane-head"><h2>My schedules</h2><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these schedules. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-body"></div>
+   </div>
   </div>
  </section>
   <form class="lock-box" id="lockForm" hidden novalidate>
    <h2 id="lockH">Your personal items are locked</h2>
-   <p class="hint">Your personal notes, works, routines and schedules are saved in the Excel file locked with your own password. One password opens all of them. Nobody else can read them, in the app or in Excel.</p>
+   <p class="hint">Your personal notes, works, routines and schedules are saved in the Excel file locked with your own password. One password opens all of them, and they stay open on this device until midnight (or until you tap Lock). Nobody else can read them, in the app or in Excel.</p>
    <input type="text" autocomplete="username" value="My personal items" hidden aria-hidden="true">
    <label class="field">Password<input id="lockPassword" type="password" maxlength="200" autocomplete="current-password"></label>
    <label class="field" id="lockRepeatBox" hidden>Type the same password again<input id="lockRepeat" type="password" maxlength="200" autocomplete="new-password"></label>
@@ -437,6 +491,15 @@ dialog h2{font-size:20px;font-weight:700}
     <label class="check"><input type="checkbox" value="schedules">Schedules</label>
    </div>
    <p class="hint" id="pushState" role="status"></p>
+  </div>
+  <div class="field">Personal lists on this device
+   <span class="hint">Untick any you don't use. It is only hidden on this device; nothing is deleted, and you can tick it again any time.</span>
+   <div class="push-topics" id="mineShow" role="group" aria-label="Show these personal lists">
+    <label class="check"><input type="checkbox" value="notes">My notes</label>
+    <label class="check"><input type="checkbox" value="works">My works</label>
+    <label class="check"><input type="checkbox" value="routines">My routines</label>
+    <label class="check"><input type="checkbox" value="schedules">My schedules</label>
+   </div>
   </div>
   <div class="field" id="listsBox" hidden>Dropdown lists
    <span class="hint">Add, rename, remove or reorder the choices. Changes reach every phone.</span>
