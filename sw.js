@@ -1,7 +1,7 @@
 // Keeps the app's own files on the device so it opens without internet.
 // Always tries the network first, so a new version is picked up when online.
 // Notes and works are not handled here; the app keeps them in IndexedDB.
-const CACHE = 'hh-notes-works-v3';
+const CACHE = 'hh-notes-works-v4';
 const FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 

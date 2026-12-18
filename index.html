@@ -47,6 +47,7 @@ main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-i
 .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 .seg{display:flex;gap:4px;background:var(--grey-bg);padding:4px;border-radius:12px;margin-bottom:10px}
 .seg button{flex:1;height:40px;border:0;border-radius:9px;background:transparent;font-weight:600;font-size:14px;color:var(--ink2)}
+.seg button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .seg button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 2px #1c232020}
 .sec{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
 .sec.red{color:var(--red)}
@@ -95,6 +96,10 @@ main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-i
 .done-row p:first-child{font-size:14px;font-weight:600}
 .done-row p:last-child{font-size:12px;color:var(--muted)}
 .more{display:block;margin:14px auto 0}
+.lock-box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:12px;margin-top:6px}
+.lock-box h2{font-size:18px;font-weight:700}
+.mine-bar{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 4px}
+.mine-bar span{flex:1}
 .welcome{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;display:grid;gap:12px;margin-top:12px}
 .welcome h1{font-size:22px}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
@@ -155,8 +160,27 @@ dialog h2{font-size:20px;font-weight:700}
  </section>
  <section id="view-notes" class="view" hidden>
   <div class="view-head"><h1 class="view-title">Notes</h1></div>
+  <div class="seg" role="group" aria-label="Which notes">
+   <button type="button" id="segShared" aria-pressed="true">Shared notes</button>
+   <button type="button" id="segMine" aria-pressed="false">My notes</button>
+  </div>
+  <div class="mine-bar" id="mineBar" hidden><span>Only you can read these notes.</span><button type="button" class="btn small" id="lockNow">Lock</button></div>
   <div class="search" data-icon="search"><input id="noteSearch" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
   <div class="chips" id="noteChips" role="group" aria-label="Show notes"></div>
+  <form class="lock-box" id="lockForm" hidden novalidate>
+   <h2 id="lockH">My notes are locked</h2>
+   <p class="hint">Your personal notes are saved in the Excel file locked with your own password. Nobody else can read them, in the app or in Excel.</p>
+   <input type="text" autocomplete="username" value="My notes" hidden aria-hidden="true">
+   <label class="field">Password<input id="lockPassword" type="password" maxlength="200" autocomplete="current-password"></label>
+   <label class="field" id="lockRepeatBox" hidden>Type the same password again<input id="lockRepeat" type="password" maxlength="200" autocomplete="new-password"></label>
+   <p class="note-box" id="lockWarning" hidden>Remember this password. If it is forgotten, nobody can open these notes, not even with the Excel file.</p>
+   <p class="error" id="lockError" role="alert"></p>
+   <div class="actions">
+    <button type="button" class="btn" id="lockStartNew" hidden>Start new personal notes</button>
+    <span class="spacer"></span>
+    <button type="submit" class="btn primary" id="lockSubmit">Open my notes</button>
+   </div>
+  </form>
   <div id="noteList"></div>
  </section>
  <section id="view-works" class="view" hidden>
@@ -209,6 +233,23 @@ dialog h2{font-size:20px;font-weight:700}
   <p class="error" id="noteError" role="alert"></p>
   <div class="actions">
    <button type="button" class="btn danger" id="noteDelete">Delete</button>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="mineDialog" aria-labelledby="mineH">
+ <form id="mineForm" novalidate>
+  <h2 id="mineH" tabindex="-1">My note</h2>
+  <p class="hint">Only you can read this note. It is saved locked with your password.</p>
+  <label class="field">Title<input id="mTitle" maxlength="200" autocomplete="off"></label>
+  <label class="field">Details<textarea id="mDetails" maxlength="10000" rows="6"></textarea></label>
+  <label class="check"><input type="checkbox" id="mPinned">Pin to the top</label>
+  <p class="error" id="mineError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn danger" id="mineDelete">Delete</button>
    <span class="spacer"></span>
    <button type="button" class="btn" data-close>Cancel</button>
    <button type="submit" class="btn primary">Save</button>

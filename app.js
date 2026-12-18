@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -42,6 +42,8 @@ const SHEETS = [
   {name: 'Schedules', prefix: 'S', cols: [C('id', 'Schedule ID', 10), C('start', 'Date', 13, 'date'), C('time', 'Time', 9),
     C('end', 'End or arrival date', 13, 'date'), C('type', 'Type', 14), C('title', 'Title', 32), C('people', 'People', 18),
     C('place', 'Place', 16), C('details', 'Details', 40, 'wrap'), C('status', 'Status', 15), C('by', 'Added by', 14), KEY]},
+  // Personal notes: each row is locked (AES-GCM) with its owner's password. Only the owner's name is readable.
+  {name: 'Private notes', cols: [C('owner', 'Owner', 16), C('data', 'Locked note (only the owner’s password opens it)', 60), KEY]},
   {name: 'History', cols: [C('when', 'When', 17), C('who', 'Who', 16), C('action', 'Action', 22), C('sheet', 'Sheet', 12),
     C('id', 'ID', 10), C('details', 'Details', 70, 'wrap'), C('change', 'Change ID', 12, 'key')]},
 ];
@@ -75,7 +77,8 @@ const PRIORITIES = ['Urgent', 'Normal', 'Later'];
 const REPEATS = ['No', 'Every week', 'Every 2 weeks', 'Every month', 'Every 2 months', 'Every 3 months', 'Every 6 months', 'Every year'];
 const SCHEDULE_STATUS = ['Confirmed', 'To be confirmed', 'Cancelled'];
 const HISTORY_LIMIT = 5000;
-const SHEET_ORDER = ['Notes', 'Works', 'Completed', 'Routines', 'Routine log', 'Schedules', 'Lists', 'History'];
+const PRIVATE = 'Private notes';
+const SHEET_ORDER = ['Notes', 'Works', 'Completed', 'Routines', 'Routine log', 'Schedules', PRIVATE, 'Lists', 'History'];
 
 // ---------------------------------------------------------------------------
 // Dates (kept as YYYY-MM-DD text inside the app)
@@ -256,7 +259,7 @@ function hash(text) {
 function emptyBook() {
   const data = {};
   for (const sheet of SHEETS) data[sheet.name] = [];
-  return {data, extra: {}, lists: Object.fromEntries(LISTS.map(([name, values]) => [name, [...values]])), date1904: false};
+  return {data, extra: {}, lists: Object.fromEntries(LISTS.map(([name, values]) => [name, [...values]])), date1904: false, found: new Set()};
 }
 async function parseWorkbook(bytes) {
   const parts = readZip(toBuffer(bytes));
@@ -292,6 +295,7 @@ async function parseWorkbook(bytes) {
     const sheetXml = await readPart(parts, relations.get(id) || '');
     if (!sheetXml) continue;
     const grid = readGrid(xml(sheetXml), strings);
+    book.found.add(known);
     if (known === 'Lists') readLists(book, grid);
     else readRecords(book, known, grid);
   }
@@ -497,6 +501,7 @@ const conflict = message => Object.assign(new Error(message || 'it was changed o
 const same = (a, b) => String(a ?? '') === String(b ?? '');
 const findIn = (book, sheet, key) => book.data[sheet].find(record => record.key === key);
 const FIELD_NAMES = Object.fromEntries(SHEETS.flatMap(sheet => sheet.cols.map(col => [sheet.name + '.' + col.field, col.header])));
+FIELD_NAMES[PRIVATE + '.data'] = 'this note';
 // Every change that reaches the file leaves its ID in the History sheet. A change whose ID is
 // already there is never applied a second time, whichever device saved it.
 function savedChanges(book) {
@@ -541,7 +546,7 @@ function applyChange(book, change) {
       return ALREADY_DONE;
     }
     for (const [field, value] of changed) record[field] = value;
-    remember(book, change, 'Edited', sheet, record.id, changed.map(([field, value]) =>
+    remember(book, change, 'Edited', sheet, record.id, sheet === PRIVATE ? 'Locked note changed' : changed.map(([field, value]) =>
       (FIELD_NAMES[sheet + '.' + field] || field) + ': ' + (value === '' ? '(empty)' : value)).join('; '));
     return record;
   }
@@ -593,7 +598,7 @@ function applyChange(book, change) {
     if (index < 0) return ALREADY_DONE;
     const [record] = list.splice(index, 1);
     const definition = sheetDef(sheet);
-    remember(book, change, 'Deleted', sheet, record.id, definition.cols.filter(col => col.field !== 'key' && col.field !== 'id' && !isBlank(record[col.field]))
+    remember(book, change, 'Deleted', sheet, record.id, sheet === PRIVATE ? 'Locked note deleted' : definition.cols.filter(col => col.field !== 'key' && col.field !== 'id' && !isBlank(record[col.field]))
       .map(col => col.header + ': ' + record[col.field]).join('; '));
     return record;
   }
@@ -609,6 +614,16 @@ function applyChange(book, change) {
     routine.nextDue = change.nextDue;
     remember(book, change, 'Marked done', 'Routines', routine.id, routine.task + (change.amount !== '' ? ', ' + money(change.amount) : ''));
     return routine;
+  }
+  if (type === 'restorePrivate') {
+    // An older version of the app saved the file without the Private notes sheet: put the rows back.
+    const rows = book.data[PRIVATE];
+    const missing = change.records.filter(record => !rows.some(row => row.key === record.key));
+    if (!missing.length) return ALREADY_DONE;
+    rows.push(...missing.map(record => ({...record})));
+    remember(book, change, 'Personal notes put back', PRIVATE, '', missing.length + ' locked note' + (missing.length === 1 ? '' : 's') +
+      ' put back after an older version of the app left them out of the file');
+    return rows;
   }
   if (type === 'list') {
     // Dropdown choices, edited in Settings. Kept in the Lists sheet.
@@ -684,6 +699,13 @@ function savePending() {
 }
 async function rebuild(bytes, changes) {
   const opened = bytes ? await parseWorkbook(bytes) : emptyBook();
+  // This version always writes the Private notes sheet. A copy without it was saved by an older
+  // version of the app, which leaves out sheets it does not know: keep the personal notes.
+  const before = book?.data[PRIVATE] || [];
+  if (bytes && !opened.found.has(PRIVATE) && before.length) {
+    changes = [...changes, {type: 'restorePrivate', id: newKey(), at: new Date().toISOString(), by: myName(),
+      records: before.map(record => ({...record})), label: 'Putting back personal notes'}];
+  }
   const kept = [], skipped = [];
   for (const change of changes) {
     // A change that is already in this copy is finished: drop it.
@@ -731,6 +753,100 @@ function applyUserChange(change) {
 }
 
 // ---------------------------------------------------------------------------
+// Personal notes. Each note is locked on this device with a key made from the owner's password
+// (PBKDF2, then AES-GCM) before it goes into the Excel file. The password and the opened notes are
+// never saved anywhere; they stay in memory until the notes are locked again.
+// A locked note is: v1.<salt>.<check>.<iv>.<locked text>. The salt and check let the app find which
+// notes a password opens; the check cannot be turned back into the password.
+// ---------------------------------------------------------------------------
+const LOCK_KEY = 'hhnw-my-lock', NOTE_MODE_KEY = 'hhnw-note-mode';
+const PBKDF2_ROUNDS = 250000, AUTO_LOCK_MS = 5 * 60000, MAX_LOCKED = 32000;
+function b64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+const unb64 = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+function lockedParts(data) {
+  const [version, salt, check, iv, body] = String(data || '').split('.');
+  return version === 'v1' && salt && check && iv && body ? {salt, check, iv, body} : null;
+}
+async function deriveLock(password, salt) {
+  const material = await crypto.subtle.importKey('raw', utf8.encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: PBKDF2_ROUNDS}, material, 512));
+  const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const check = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', bits.slice(32))).slice(0, 16));
+  bits.fill(0);
+  return {salt, check, key};
+}
+let vault = null;                 // {locks: Map(salt -> lock), primary: lock} while my notes are open
+const openedNotes = new Map();    // locked text -> opened note, while my notes are open
+// Every password lock that is in use: the one this device last used, and the ones on saved notes.
+function knownLocks() {
+  const locks = new Map();
+  const [salt, check] = (localStorage.getItem(LOCK_KEY) || '').split('.');
+  if (salt && check) locks.set(salt, check);
+  for (const row of book?.data[PRIVATE] || []) {
+    const parts = lockedParts(row.data);
+    if (parts && !locks.has(parts.salt)) locks.set(parts.salt, parts.check);
+  }
+  return locks;
+}
+function openVault(locks, primary) {
+  vault = {locks: new Map(locks.map(lock => [lock.salt, lock])), primary};
+  localStorage.setItem(LOCK_KEY, primary.salt + '.' + primary.check);
+}
+// Opens every lock this password fits (the same password set up on two phones makes two locks).
+async function unlockNotes(password) {
+  const tried = await Promise.all([...knownLocks()].map(async ([salt, check]) => {
+    const lock = await deriveLock(password, salt);
+    return lock.check === check ? lock : null;
+  }));
+  const fits = tried.filter(Boolean);
+  if (!fits.length) return false;
+  const last = localStorage.getItem(LOCK_KEY) || '';
+  openVault(fits, fits.find(lock => lock.salt + '.' + lock.check === last) || fits[0]);
+  return true;
+}
+async function startNotes(password) {
+  if (await unlockNotes(password)) return;
+  const lock = await deriveLock(password, b64(crypto.getRandomValues(new Uint8Array(16))));
+  openVault([lock], lock);
+}
+function lockNotes() {
+  vault = null;
+  openedNotes.clear();
+  lockPrepared = false;
+  if ($('mineDialog').open) $('mineDialog').close();
+  $('lockPassword').value = '';
+  $('lockRepeat').value = '';
+  if (book && ui.view === 'notes') renderNotes();
+}
+// The row's key goes in as extra data, so a locked note copied onto another row does not open.
+async function lockNote(rowKey, note) {
+  const lock = vault.primary;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const body = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(rowKey)}, lock.key,
+    utf8.encode(JSON.stringify(note))));
+  return ['v1', lock.salt, lock.check, b64(iv), b64(body)].join('.');
+}
+// null: not one of mine. {broken: true}: mine, but it was changed outside the app and cannot be opened.
+async function openLocked(row) {
+  const parts = lockedParts(row.data);
+  const lock = parts && vault?.locks.get(parts.salt);
+  if (!lock || lock.check !== parts.check) return null;
+  const cacheKey = row.key + '|' + row.data;
+  if (openedNotes.has(cacheKey)) return openedNotes.get(cacheKey);
+  let note;
+  try {
+    const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(parts.iv), additionalData: utf8.encode(row.key)}, lock.key, unb64(parts.body));
+    note = JSON.parse(decoder.decode(plain));
+  } catch { note = {broken: true}; }
+  if (vault) openedNotes.set(cacheKey, note);
+  return note;
+}
+
+// ---------------------------------------------------------------------------
 // Drawing the screens
 // ---------------------------------------------------------------------------
 const SVG = 'http://www.w3.org/2000/svg';
@@ -743,6 +859,7 @@ const ICONS = {
   plus: ['M12 5v14M5 12h14'],
   gear: ['C12 12 3', 'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'],
   pin: ['M9 3h6l-1 6 3 3H7l3-3z', 'M12 12v9'],
+  lock: ['R5 11 14 10', 'M8 11V7a4 4 0 0 1 8 0v4'],
   check: ['M5 12l5 5 9-10'],
   done: ['C12 12 9', 'M8 12l3 3 5-6'],
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8', 'M10 20a2 2 0 0 0 4 0'],
@@ -806,7 +923,7 @@ function chips(container, options, selected, choose) {
   container.replaceChildren(...options.map(option => h('button', {type: 'button', class: 'chip',
     'aria-pressed': String(option === selected), onclick: () => choose(option)}, option)));
 }
-const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', noteFilter: 'All', workList: 'pending', workFilter: 'All',
+const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', noteMode: localStorage.getItem(NOTE_MODE_KEY) === 'mine' ? 'mine' : 'shared', noteFilter: 'All', workList: 'pending', workFilter: 'All',
   routineFilter: 'All', showEarlier: false, freshNotes: new Set()};
 const listOf = name => book?.lists[name] ?? LISTS.find(([title]) => title === name)?.[1] ?? [];
 const matches = (record, query, fields) => !query || fields.some(field => String(record[field] ?? '').toLowerCase().includes(query));
@@ -825,6 +942,23 @@ function markNotesSeen() {
 }
 
 function renderNotes() {
+  const mine = ui.noteMode === 'mine';
+  $('segShared').setAttribute('aria-pressed', String(!mine));
+  $('segMine').setAttribute('aria-pressed', String(mine));
+  $('noteChips').hidden = mine;
+  $('noteSearch').placeholder = mine ? 'Search my notes' : 'Search notes';
+  $('noteSearch').setAttribute('aria-label', $('noteSearch').placeholder);
+  $('noteSearch').parentElement.hidden = mine && !vault;
+  $('lockForm').hidden = !mine || Boolean(vault);
+  $('mineBar').hidden = !mine || !vault;
+  if (mine) {
+    if (vault) renderMyNotes();
+    else {
+      if (!lockPrepared) prepareLock();
+      $('noteList').replaceChildren();
+    }
+    return;
+  }
   const today = todayIso();
   const query = $('noteSearch').value.trim().toLowerCase();
   const categories = [...new Set([...listOf('Note categories'), ...book.data.Notes.map(note => note.category).filter(Boolean)])];
@@ -857,6 +991,58 @@ function renderNotes() {
     pinned.length ? h('div', {class: 'list'}, pinned.map(noteCard)) : null,
     pinned.length && rest.length ? h('h2', {class: 'sec'}, 'Recent') : null,
     rest.length ? h('div', {class: 'list'}, rest.map(noteCard)) : null].filter(Boolean));
+}
+
+let lockPrepared = false, lockIsNew = false, mineRenders = 0;
+const localDay = time => { const date = new Date(time); return Number.isNaN(date.getTime()) ? '' : date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); };
+function prepareLock(startNew) {
+  lockPrepared = true;
+  lockIsNew = startNew ?? knownLocks().size === 0;
+  $('lockH').textContent = lockIsNew ? 'Set a password for your notes' : 'My notes are locked';
+  $('lockRepeatBox').hidden = !lockIsNew;
+  $('lockWarning').hidden = !lockIsNew;
+  $('lockStartNew').hidden = true;
+  $('lockSubmit').textContent = lockIsNew ? 'Start my notes' : 'Open my notes';
+  $('lockPassword').setAttribute('autocomplete', lockIsNew ? 'new-password' : 'current-password');
+  $('lockError').textContent = '';
+  $('lockRepeat').value = '';
+}
+async function renderMyNotes() {
+  const run = ++mineRenders;
+  const query = $('noteSearch').value.trim().toLowerCase();
+  const rows = book.data[PRIVATE];
+  const notes = [];
+  for (const row of rows) {
+    const note = await openLocked(row);
+    if (note) notes.push({row, note});
+  }
+  if (run !== mineRenders || !vault || ui.view !== 'notes' || ui.noteMode !== 'mine') return;
+  const shown = notes.filter(({note}) => note.broken || !query || [note.t, note.d].some(text => String(text || '').toLowerCase().includes(query)))
+    .sort((a, b) => Boolean(b.note.p) - Boolean(a.note.p) || String(b.note.u || '').localeCompare(String(a.note.u || '')));
+  const list = $('noteList');
+  if (!shown.length) {
+    list.replaceChildren(h('p', {class: 'empty'}, query ? 'None of your notes match your search.' : 'No personal notes yet. Tap + to write one. Only you can read them.'));
+    return;
+  }
+  const mineCard = ({row, note}) => note.broken
+    ? h('article', {class: 'card'}, h('p', {class: 'body'}, 'This note cannot be opened. It was changed outside the app.'))
+    : card(() => openMine(row, note),
+      note.p ? h('div', {class: 'row'}, h('span', {class: 'end'}, icon('pin', 18, 'Pinned'))) : null,
+      titleButton(note.t || '(No title)'),
+      note.d ? h('p', {class: 'body'}, note.d) : null,
+      note.u ? h('p', {class: 'meta'}, 'Changed ' + showDate(localDay(note.u))) : null);
+  const pinned = shown.filter(item => item.note.p), rest = shown.filter(item => !item.note.p);
+  list.replaceChildren(...[
+    pinned.length ? h('h2', {class: 'sec'}, 'Pinned') : null,
+    pinned.length ? h('div', {class: 'list'}, pinned.map(mineCard)) : null,
+    pinned.length && rest.length ? h('h2', {class: 'sec'}, 'Recent') : null,
+    rest.length ? h('div', {class: 'list'}, rest.map(mineCard)) : null].filter(Boolean));
+}
+function setNoteMode(mode) {
+  ui.noteMode = mode;
+  localStorage.setItem(NOTE_MODE_KEY, mode);
+  $('noteSearch').value = '';
+  render();
 }
 
 const priorityRank = record => ({Urgent: 0, Normal: 1, Later: 2})[record.priority] ?? 1;
@@ -1057,7 +1243,7 @@ function render() {
   if (!ready) return;
   if (localStorage.getItem(SEEN_KEY) === null) markNotesSeen();
   ({notes: renderNotes, works: renderWorks, routines: renderRoutines, schedules: renderSchedules})[ui.view]();
-  $('fab').setAttribute('aria-label', {notes: 'Add a note', works: 'Add a work', routines: 'Add a routine', schedules: 'Add a schedule'}[ui.view]);
+  $('fab').setAttribute('aria-label', {notes: ui.noteMode === 'mine' ? 'Add a personal note' : 'Add a note', works: 'Add a work', routines: 'Add a routine', schedules: 'Add a schedule'}[ui.view]);
   $('fab').title = $('fab').getAttribute('aria-label');
   renderBadges();
   const people = new Set([...listOf('People'), myName(), ...book.data.Works.map(work => work.assignedTo),
@@ -1145,6 +1331,77 @@ $('noteForm').addEventListener('submit', event => {
   saveRecord($('noteDialog'), 'Notes', editingNote, values, values.title || values.details.slice(0, 40));
 });
 $('noteDelete').onclick = () => deleteRecord($('noteDialog'), 'Notes', editingNote, editingNote.title || 'this note');
+
+let editingMine = null;
+function openMine(row = null, note = null) {
+  if (!vault) return;
+  editingMine = row ? {row, note} : null;
+  $('mineH').textContent = row ? 'My note' : 'New personal note';
+  $('mTitle').value = note?.t ?? '';
+  $('mDetails').value = note?.d ?? '';
+  $('mPinned').checked = Boolean(note?.p);
+  $('mineDelete').hidden = !row;
+  openDialog($('mineDialog'));
+}
+$('mineForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const error = $('mineError');
+  const title = textValue($('mTitle')), details = $('mDetails').value.trim(), pinned = $('mPinned').checked;
+  if (!title && !details) { error.textContent = 'Write a title or some details.'; return; }
+  if (!vault) { error.textContent = 'Your notes were locked. Open them again, then save.'; return; }
+  const old = editingMine;
+  if (old && old.note.t === title && old.note.d === details && Boolean(old.note.p) === pinned) { $('mineDialog').close(); return; }
+  const now = new Date().toISOString();
+  const key = old ? old.row.key : newKey();
+  const data = await lockNote(key, {t: title, d: details, p: pinned, c: old?.note.c || now, u: now});
+  if (data.length > MAX_LOCKED) { error.textContent = 'This note is too long for one Excel cell. Make it shorter or split it into two notes.'; return; }
+  const saved = old
+    ? userChange({type: 'edit', sheet: PRIVATE, key, set: {data}, before: {data: old.row.data}, label: 'Edit of a personal note'})
+    : userChange({type: 'add', sheet: PRIVATE, record: {key, owner: myName(), data}, label: 'New personal note'});
+  if (saved) $('mineDialog').close();
+});
+$('mineDelete').onclick = () => {
+  if (!editingMine || !confirm('Delete this personal note? It cannot be brought back.')) return;
+  if (userChange({type: 'delete', sheet: PRIVATE, key: editingMine.row.key, label: 'Deleting a personal note'})) $('mineDialog').close();
+};
+$('mineDialog').addEventListener('close', () => { editingMine = null; $('mTitle').value = ''; $('mDetails').value = ''; });
+$('lockForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const error = $('lockError');
+  const password = $('lockPassword').value;
+  error.textContent = '';
+  if (!password) { error.textContent = 'Type your password.'; return; }
+  if (lockIsNew && password.length < 6) { error.textContent = 'Use at least 6 letters or numbers.'; return; }
+  if (lockIsNew && password !== $('lockRepeat').value) { error.textContent = 'The two passwords are not the same.'; return; }
+  const button = $('lockSubmit'), label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Opening…';
+  try {
+    if (lockIsNew) await startNotes(password);
+    else if (!await unlockNotes(password)) {
+      error.textContent = 'No personal notes open with this password. Check it and try again. ' +
+        'If you have never made personal notes, tap “Start new personal notes”.';
+      $('lockStartNew').hidden = false;
+      return;
+    }
+    $('lockPassword').value = '';
+    $('lockRepeat').value = '';
+    renderNotes();
+  } catch (problem) {
+    error.textContent = 'Could not open your notes. ' + problem.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+});
+$('lockStartNew').onclick = () => { prepareLock(true); $('lockRepeat').focus(); };
+$('lockNow').onclick = () => lockNotes();
+// My notes lock themselves when the app has been in the background for a while.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  else if (vault && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) lockNotes();
+});
 
 let editingWork = null;
 function openWork(work = null) {
@@ -1520,7 +1777,11 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 for (const holder of document.querySelectorAll('[data-icon]')) holder.prepend(icon(holder.dataset.icon, holder.dataset.icon === 'search' ? 18 : 22));
 $('fab').append(icon('plus', 26));
-$('fab').onclick = () => ({notes: () => openNote(), works: () => openWork(), routines: () => openRoutine(), schedules: () => openSchedule()})[ui.view]();
+$('segShared').onclick = () => setNoteMode('shared');
+$('segMine').onclick = () => setNoteMode('mine');
+$('segMine').prepend(icon('lock', 16));
+$('mineBar').prepend(icon('lock', 16));
+$('fab').onclick = () => ({notes: () => ui.noteMode !== 'mine' ? openNote() : vault ? openMine() : $('lockPassword').focus(), works: () => openWork(), routines: () => openRoutine(), schedules: () => openSchedule()})[ui.view]();
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => showView(button.dataset.tab)));
 $('segPending').onclick = () => { ui.workList = 'pending'; renderWorks(); };
 $('segCompleted').onclick = () => { ui.workList = 'completed'; renderWorks(); };
@@ -1844,6 +2105,7 @@ $('signOut').onclick = async () => {
   localStorage.removeItem(AUTH_KEY);
   localStorage.removeItem(ACCOUNT_KEY);
   needsSignIn = true;
+  lockNotes();
   if (!count) {
     // Nothing is waiting, so remove the copy of the file from this device too.
     await store('readwrite', 'base', undefined).catch(() => {});
