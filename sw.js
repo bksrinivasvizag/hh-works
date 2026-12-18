@@ -2,12 +2,13 @@
 // Always tries the network first, so a new version is picked up when online.
 // Notes and works are not handled here; the app keeps them in IndexedDB.
 // Also shows phone notifications sent by the notification relay (worker/relay.js).
-const CACHE = 'hh-notes-works-v7';
+const CACHE = 'hh-notes-works-v8';
 const FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  // 'reload' skips the browser's own short-term copy, so the saved files are all from the same version.
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file => new Request(file, {cache: 'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -28,7 +29,10 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const response = await fetch(request);
+      // 'no-cache' asks GitHub whether the file changed, instead of using a copy up to 10 minutes old.
+      // A page that redirects (for example the address without the last /) is handed back for the
+      // browser to follow itself; a page this worker followed would be refused.
+      const response = await fetch(url.href, {cache: 'no-cache', credentials: 'same-origin', redirect: isPage ? 'manual' : 'follow'});
       if (response.ok) await cache.put(key, response.clone());
       return response;
     } catch {

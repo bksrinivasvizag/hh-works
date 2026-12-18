@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>HH Notes &amp; Works</title>
-<script src="config.js"></script>
+<script src="config.js?v=1.5.1"></script>
 <style>
 :root{--ground:#F6F4EF;--line:#E4E0D6;--line2:#DDD8CC;--ink:#1C2320;--ink2:#4A524E;--muted:#5F6762;
   --accent:#1F6F68;--accent-d:#174F4A;--tint:#E3EFEC;--warn:#B54708;--red:#B42318;--green:#1E6B3A;--green-bg:#E2F1E6;
@@ -527,6 +527,32 @@ dialog h2{font-size:20px;font-weight:700}
   <div class="actions"><button type="button" class="btn" data-close>Done</button></div>
  </form>
 </dialog>
-<script src="app.js"></script>
+<script>
+// If the app cannot start (for example the phone mixed an old saved page with a new app file),
+// offer a button that clears the saved app files and opens it again. Notes and works on the device are kept.
+(function () {
+  function rescue() {
+    if (window.hhStarted || document.getElementById('rescueBtn')) return;
+    var line = document.getElementById('status');
+    line.textContent = 'The app did not start properly. ';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'rescueBtn';
+    button.className = 'btn small';
+    button.textContent = 'Reload the app';
+    button.onclick = function () {
+      button.disabled = true;
+      var steps = [];
+      if ('serviceWorker' in navigator) steps.push(navigator.serviceWorker.getRegistrations().then(function (list) { return Promise.all(list.map(function (r) { return r.unregister(); })); }));
+      if (window.caches) steps.push(caches.keys().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); }));
+      Promise.all(steps).catch(function () {}).then(function () { location.reload(); });
+    };
+    line.append(button);
+  }
+  window.addEventListener('error', function () { setTimeout(rescue, 0); });
+  window.addEventListener('load', function () { setTimeout(rescue, 8000); });
+})();
+</script>
+<script src="app.js?v=1.5.1"></script>
 </body>
 </html>

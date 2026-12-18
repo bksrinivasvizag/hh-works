@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -2602,4 +2602,6 @@ async function start() {
   if (!myName() && (book || !needsSignIn)) openSettings(true);
   if (!needsSignIn) sync();
 }
+// Everything above ran: the page and this script belong together (see the check in index.html).
+window.hhStarted = true;
 start();
