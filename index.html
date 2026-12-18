@@ -164,31 +164,25 @@ dialog h2{font-size:20px;font-weight:700}
  </section>
  <section id="view-notes" class="view" hidden>
   <div class="view-head"><h1 class="view-title">Notes</h1></div>
-  <div class="seg" role="group" aria-label="Which notes">
-   <button type="button" id="segShared" aria-pressed="true">Shared notes</button>
-   <button type="button" id="segMine" aria-pressed="false">My notes</button>
+  <div class="seg mode-seg" role="group" aria-label="Whose notes" data-mode-tab="notes">
+   <button type="button" data-mode="shared" aria-pressed="true">Shared notes</button>
+   <button type="button" data-mode="mine" aria-pressed="false">My notes</button>
   </div>
-  <div class="mine-bar" id="mineBar" hidden><span>Only you can read these notes.</span><button type="button" class="btn small" id="lockNow">Lock</button></div>
-  <div class="search" data-icon="search"><input id="noteSearch" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
-  <div class="chips" id="noteChips" role="group" aria-label="Show notes"></div>
-  <form class="lock-box" id="lockForm" hidden novalidate>
-   <h2 id="lockH">My notes are locked</h2>
-   <p class="hint">Your personal notes are saved in the Excel file locked with your own password. Nobody else can read them, in the app or in Excel.</p>
-   <input type="text" autocomplete="username" value="My notes" hidden aria-hidden="true">
-   <label class="field">Password<input id="lockPassword" type="password" maxlength="200" autocomplete="current-password"></label>
-   <label class="field" id="lockRepeatBox" hidden>Type the same password again<input id="lockRepeat" type="password" maxlength="200" autocomplete="new-password"></label>
-   <p class="note-box" id="lockWarning" hidden>Remember this password. If it is forgotten, nobody can open these notes, not even with the Excel file.</p>
-   <p class="error" id="lockError" role="alert"></p>
-   <div class="actions">
-    <button type="button" class="btn" id="lockStartNew" hidden>Start new personal notes</button>
-    <span class="spacer"></span>
-    <button type="submit" class="btn primary" id="lockSubmit">Open my notes</button>
-   </div>
-  </form>
-  <div id="noteList"></div>
+  <div class="mine-bar" hidden><span>Only you can see these notes.</span><button type="button" class="btn small lock-now">Lock</button></div>
+  <div class="view-body">
+   <div class="search" data-icon="search"><input id="noteSearch" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
+   <div class="chips" id="noteChips" role="group" aria-label="Show notes"></div>
+   <div id="noteList"></div>
+  </div>
  </section>
  <section id="view-works" class="view" hidden>
   <div class="view-head"><h1 class="view-title">Works</h1></div>
+  <div class="seg mode-seg" role="group" aria-label="Whose works" data-mode-tab="works">
+   <button type="button" data-mode="shared" aria-pressed="true">Shared works</button>
+   <button type="button" data-mode="mine" aria-pressed="false">My works</button>
+  </div>
+  <div class="mine-bar" hidden><span>Only you can see these works.</span><button type="button" class="btn small lock-now">Lock</button></div>
+  <div class="view-body">
   <div class="seg" role="group" aria-label="Work lists">
    <button type="button" id="segPending" aria-pressed="true">Pending</button>
    <button type="button" id="segCompleted" aria-pressed="false">Completed</button>
@@ -196,20 +190,49 @@ dialog h2{font-size:20px;font-weight:700}
   <div class="search" data-icon="search"><input id="workSearch" type="search" placeholder="Search works" aria-label="Search works" autocomplete="off"></div>
   <div class="chips" id="workChips" role="group" aria-label="Show works"></div>
   <div id="workList"></div>
+  </div>
  </section>
  <section id="view-routines" class="view" hidden>
   <div class="view-head"><h1 class="view-title">Routines</h1></div>
+  <div class="seg mode-seg" role="group" aria-label="Whose routines" data-mode-tab="routines">
+   <button type="button" data-mode="shared" aria-pressed="true">Shared routines</button>
+   <button type="button" data-mode="mine" aria-pressed="false">My routines</button>
+  </div>
+  <div class="mine-bar" hidden><span>Only you can see these routines.</span><button type="button" class="btn small lock-now">Lock</button></div>
+  <div class="view-body">
   <div id="routineSummary" class="summary"></div>
   <div class="chips" id="routineChips" role="group" aria-label="Show routines"></div>
   <div id="routineList"></div>
+  </div>
  </section>
  <section id="view-schedules" class="view" hidden>
   <div class="view-head"><h1 class="view-title">Schedules</h1>
    <button type="button" class="btn small" id="shareSchedules">Share</button></div>
+  <div class="seg mode-seg" role="group" aria-label="Whose schedules" data-mode-tab="schedules">
+   <button type="button" data-mode="shared" aria-pressed="true">Shared schedules</button>
+   <button type="button" data-mode="mine" aria-pressed="false">My schedules</button>
+  </div>
+  <div class="mine-bar" hidden><span>Only you can see these schedules.</span><button type="button" class="btn small lock-now">Lock</button></div>
+  <div class="view-body">
   <p class="today" id="todayLine"></p>
   <div id="scheduleList"></div>
   <button type="button" class="btn more" id="showEarlier">Show earlier months</button>
+  </div>
  </section>
+  <form class="lock-box" id="lockForm" hidden novalidate>
+   <h2 id="lockH">Your personal items are locked</h2>
+   <p class="hint">Your personal notes, works, routines and schedules are saved in the Excel file locked with your own password. One password opens all of them. Nobody else can read them, in the app or in Excel.</p>
+   <input type="text" autocomplete="username" value="My personal items" hidden aria-hidden="true">
+   <label class="field">Password<input id="lockPassword" type="password" maxlength="200" autocomplete="current-password"></label>
+   <label class="field" id="lockRepeatBox" hidden>Type the same password again<input id="lockRepeat" type="password" maxlength="200" autocomplete="new-password"></label>
+   <p class="note-box" id="lockWarning" hidden>Remember this password. If it is forgotten, nobody can open your personal items, not even with the Excel file.</p>
+   <p class="error" id="lockError" role="alert"></p>
+   <div class="actions">
+    <button type="button" class="btn" id="lockStartNew" hidden>Start new personal items</button>
+    <span class="spacer"></span>
+    <button type="submit" class="btn primary" id="lockSubmit">Open</button>
+   </div>
+  </form>
 </main>
 <button type="button" class="fab" id="fab" aria-label="Add" title="Add" hidden></button>
 <nav class="tabs" aria-label="Sections" id="tabs" hidden><div class="tabs-in">
@@ -264,6 +287,7 @@ dialog h2{font-size:20px;font-weight:700}
 <dialog id="workDialog" aria-labelledby="workH">
  <form id="workForm" novalidate>
   <h2 id="workH" tabindex="-1">Add a work</h2>
+  <p class="hint mine-hint" id="wMine" hidden>Only you can see this work. It is saved locked with your password.</p>
   <div class="two">
    <label class="field">Work type<select id="wType"></select></label>
    <label class="field">Location<select id="wLocation"></select></label>
@@ -318,6 +342,7 @@ dialog h2{font-size:20px;font-weight:700}
 <dialog id="routineDialog" aria-labelledby="routineH">
  <form id="routineForm" novalidate>
   <h2 id="routineH" tabindex="-1">Add a routine</h2>
+  <p class="hint mine-hint" id="rMine" hidden>Only you can see this routine. It is saved locked with your password.</p>
   <label class="field">Task<input id="rTask" maxlength="200" autocomplete="off" placeholder="For example: Electricity bill payment"></label>
   <div class="two">
    <label class="field">Type<select id="rType"></select></label>
@@ -362,6 +387,7 @@ dialog h2{font-size:20px;font-weight:700}
 <dialog id="scheduleDialog" aria-labelledby="scheduleH">
  <form id="scheduleForm" novalidate>
   <h2 id="scheduleH" tabindex="-1">Add a schedule</h2>
+  <p class="hint mine-hint" id="sMine" hidden>Only you can see this schedule. It is saved locked with your password.</p>
   <label class="field">Title<input id="sTitle" maxlength="200" autocomplete="off" placeholder="For example: Baba Milan"></label>
   <div class="two">
    <label class="field">Type<select id="sType"></select></label>
@@ -402,7 +428,7 @@ dialog h2{font-size:20px;font-weight:700}
   </div>
   <p class="hint" id="fileInfo"></p>
   <div class="field" id="pushBox" hidden>Phone notifications
-   <span class="hint">Get a notification on this phone when someone else adds or changes something. Your own changes and personal notes never send one.</span>
+   <span class="hint">Get a notification on this phone when someone else adds or changes something. Your own changes and your personal items never send one.</span>
    <label class="check"><input type="checkbox" id="pushOn">Notify this phone</label>
    <div class="push-topics" id="pushTopics" role="group" aria-label="Notify me about">
     <label class="check"><input type="checkbox" value="notes">Notes</label>

@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -42,7 +42,8 @@ const SHEETS = [
   {name: 'Schedules', prefix: 'S', cols: [C('id', 'Schedule ID', 10), C('start', 'Date', 13, 'date'), C('time', 'Time', 9),
     C('end', 'End or arrival date', 13, 'date'), C('type', 'Type', 14), C('title', 'Title', 32), C('people', 'People', 18),
     C('place', 'Place', 16), C('details', 'Details', 40, 'wrap'), C('status', 'Status', 15), C('by', 'Added by', 14), KEY]},
-  // Personal notes: each row is locked (AES-GCM) with its owner's password. Only the owner's name is readable.
+  // Personal notes, works, routines and schedules: each row is locked (AES-GCM) with its owner's password.
+  // Only the owner's name is readable; even the kind of item is inside the lock.
   {name: 'Private notes', cols: [C('owner', 'Owner', 16), C('data', 'Locked note (only the owner’s password opens it)', 60), KEY]},
   {name: 'History', cols: [C('when', 'When', 17), C('who', 'Who', 16), C('action', 'Action', 22), C('sheet', 'Sheet', 12),
     C('id', 'ID', 10), C('details', 'Details', 70, 'wrap'), C('change', 'Change ID', 12, 'key')]},
@@ -501,7 +502,7 @@ const conflict = message => Object.assign(new Error(message || 'it was changed o
 const same = (a, b) => String(a ?? '') === String(b ?? '');
 const findIn = (book, sheet, key) => book.data[sheet].find(record => record.key === key);
 const FIELD_NAMES = Object.fromEntries(SHEETS.flatMap(sheet => sheet.cols.map(col => [sheet.name + '.' + col.field, col.header])));
-FIELD_NAMES[PRIVATE + '.data'] = 'this note';
+FIELD_NAMES[PRIVATE + '.data'] = 'this personal item';
 // Every change that reaches the file leaves its ID in the History sheet. A change whose ID is
 // already there is never applied a second time, whichever device saved it.
 function savedChanges(book) {
@@ -546,7 +547,7 @@ function applyChange(book, change) {
       return ALREADY_DONE;
     }
     for (const [field, value] of changed) record[field] = value;
-    remember(book, change, 'Edited', sheet, record.id, sheet === PRIVATE ? 'Locked note changed' : changed.map(([field, value]) =>
+    remember(book, change, 'Edited', sheet, record.id, sheet === PRIVATE ? 'Locked item changed' : changed.map(([field, value]) =>
       (FIELD_NAMES[sheet + '.' + field] || field) + ': ' + (value === '' ? '(empty)' : value)).join('; '));
     return record;
   }
@@ -598,7 +599,7 @@ function applyChange(book, change) {
     if (index < 0) return ALREADY_DONE;
     const [record] = list.splice(index, 1);
     const definition = sheetDef(sheet);
-    remember(book, change, 'Deleted', sheet, record.id, sheet === PRIVATE ? 'Locked note deleted' : definition.cols.filter(col => col.field !== 'key' && col.field !== 'id' && !isBlank(record[col.field]))
+    remember(book, change, 'Deleted', sheet, record.id, sheet === PRIVATE ? 'Locked item deleted' : definition.cols.filter(col => col.field !== 'key' && col.field !== 'id' && !isBlank(record[col.field]))
       .map(col => col.header + ': ' + record[col.field]).join('; '));
     return record;
   }
@@ -759,7 +760,7 @@ function applyUserChange(change) {
 // A locked note is: v1.<salt>.<check>.<iv>.<locked text>. The salt and check let the app find which
 // notes a password opens; the check cannot be turned back into the password.
 // ---------------------------------------------------------------------------
-const LOCK_KEY = 'hhnw-my-lock', NOTE_MODE_KEY = 'hhnw-note-mode';
+const LOCK_KEY = 'hhnw-my-lock', NOTE_MODE_KEY = 'hhnw-note-mode', MODE_KEY = 'hhnw-modes';
 const PBKDF2_ROUNDS = 250000, AUTO_LOCK_MS = 5 * 60000, MAX_LOCKED = 32000;
 function b64(bytes) {
   let text = '';
@@ -813,14 +814,18 @@ async function startNotes(password) {
   const lock = await deriveLock(password, b64(crypto.getRandomValues(new Uint8Array(16))));
   openVault([lock], lock);
 }
+// Takes opened personal items off the page, not just out of sight.
+const clearLists = (within = document) => within.querySelectorAll('#noteList,#workList,#routineList,#scheduleList,#routineSummary,#todayLine')
+  .forEach(element => element.replaceChildren());
 function lockNotes() {
   vault = null;
   openedNotes.clear();
+  clearLists();
   lockPrepared = false;
-  if ($('mineDialog').open) $('mineDialog').close();
+  for (const dialog of document.querySelectorAll('dialog')) if (dialog.open && editingMineItem(dialog)) dialog.close();
   $('lockPassword').value = '';
   $('lockRepeat').value = '';
-  if (book && ui.view === 'notes') renderNotes();
+  if (book) render();
 }
 // The row's key goes in as extra data, so a locked note copied onto another row does not open.
 async function lockNote(rowKey, note) {
@@ -844,6 +849,54 @@ async function openLocked(row) {
   } catch { note = {broken: true}; }
   if (vault) openedNotes.set(cacheKey, note);
   return note;
+}
+// The personal items that are open, of one kind: note, work, routine or schedule (a note has no kind
+// inside, as notes were made before the other kinds). The screens draw from what is already open and
+// redraw once the rest is opened.
+let opening = null, stillOpening = false;
+const myRow = row => {
+  const parts = lockedParts(row.data), lock = parts && vault?.locks.get(parts.salt);
+  return Boolean(lock && lock.check === parts.check);
+};
+function myItems(kind) {
+  if (!vault || !book) return [];
+  const found = [];
+  let waiting = false;
+  for (const row of book.data[PRIVATE]) {
+    if (!myRow(row)) continue;
+    const item = openedNotes.get(row.key + '|' + row.data);
+    if (!item) waiting = true;
+    else if ((item.k || 'note') === kind) found.push({row, item});
+  }
+  stillOpening = waiting;
+  if (waiting && !opening) {
+    const rows = [...book.data[PRIVATE]];
+    opening = (async () => { for (const row of rows) await openLocked(row); })().catch(() => {}).finally(() => { opening = null; render(); });
+  }
+  return found;
+}
+// Personal works, routines and schedules look like shared records, so the same cards and forms draw them.
+// `mine` keeps the locked row and the opened item, for saving.
+const myRecords = kind => myItems(kind).map(({row, item}) => ({...item, key: row.key, id: '', mine: {row, item}}));
+const MINE_NOUN = {note: 'note', work: 'work', routine: 'routine', schedule: 'schedule entry'};
+// Saves a personal item: true when saved, false when the change was refused (the reason is shown),
+// or a message for the form.
+async function saveMine(kind, old, values) {
+  if (!vault) return 'Your personal items were locked. Open them again, then save.';
+  const now = new Date().toISOString();
+  const key = old ? old.row.key : newKey();
+  const item = {...(old?.item || {}), ...values, c: old?.item.c || now, u: now};
+  if (kind !== 'note') item.k = kind;
+  const data = await lockNote(key, item);
+  if (data.length > MAX_LOCKED) return 'This is too long for one Excel cell. Make the text shorter.';
+  openedNotes.set(key + '|' + data, item);
+  return old
+    ? userChange({type: 'edit', sheet: PRIVATE, key, set: {data}, before: {data: old.row.data}, label: 'Edit of a personal ' + MINE_NOUN[kind]})
+    : userChange({type: 'add', sheet: PRIVATE, record: {key, owner: myName(), data}, label: 'New personal ' + MINE_NOUN[kind]});
+}
+function deleteMine(dialog, old, kind) {
+  if (!old || !confirm('Delete this personal ' + MINE_NOUN[kind] + '? It cannot be brought back.')) return;
+  if (userChange({type: 'delete', sheet: PRIVATE, key: old.row.key, label: 'Deleting a personal ' + MINE_NOUN[kind]})) dialog.close();
 }
 
 // ---------------------------------------------------------------------------
@@ -923,8 +976,42 @@ function chips(container, options, selected, choose) {
   container.replaceChildren(...options.map(option => h('button', {type: 'button', class: 'chip',
     'aria-pressed': String(option === selected), onclick: () => choose(option)}, option)));
 }
-const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', noteMode: localStorage.getItem(NOTE_MODE_KEY) === 'mine' ? 'mine' : 'shared', noteFilter: 'All', workList: 'pending', workFilter: 'All',
+const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', mode: savedModes(), noteFilter: 'All', workList: 'pending', workFilter: 'All',
   routineFilter: 'All', showEarlier: false, freshNotes: new Set(), fresh: {works: new Map(), routines: new Map(), schedules: new Map()}};
+// Shared or My, for each tab. Older versions kept only the Notes choice.
+function savedModes() {
+  let modes = {};
+  try { modes = JSON.parse(localStorage.getItem(MODE_KEY) || '{}') || {}; } catch { /* start again */ }
+  if (!modes.notes && localStorage.getItem(NOTE_MODE_KEY) === 'mine') modes.notes = 'mine';
+  return modes;
+}
+const isMineMode = tab => ui.mode[tab] === 'mine';
+function setMode(tab, mode) {
+  ui.mode[tab] = mode;
+  localStorage.setItem(MODE_KEY, JSON.stringify(ui.mode));
+  localStorage.removeItem(NOTE_MODE_KEY);
+  const search = $('view-' + tab).querySelector('input[type=search]');
+  if (search) search.value = '';
+  render();
+}
+const setNoteMode = mode => setMode('notes', mode);
+// Draws the Shared / My switch of a tab, and the lock form when My is chosen and locked.
+// Returns {mine, locked}; when locked, the rest of the tab is hidden.
+function showMode(tab) {
+  const view = $('view-' + tab), mine = isMineMode(tab), locked = mine && !vault;
+  for (const button of view.querySelectorAll('.mode-seg button')) button.setAttribute('aria-pressed', String((button.dataset.mode === 'mine') === mine));
+  view.querySelector('.mine-bar').hidden = !mine || locked;
+  view.querySelector('.view-body').hidden = locked;
+  const form = $('lockForm');
+  if (locked) {
+    clearLists(view);
+    if (form.parentElement !== view) view.querySelector('.view-body').before(form);
+    if (!lockPrepared) prepareLock();
+    form.hidden = false;
+  } else if (form.parentElement === view) form.hidden = true;
+  return {mine, locked};
+}
+const emptyMine = text => stillOpening ? h('p', {class: 'empty'}, 'Opening…') : h('p', {class: 'empty'}, text);
 const listOf = name => book?.lists[name] ?? LISTS.find(([title]) => title === name)?.[1] ?? [];
 const matches = (record, query, fields) => !query || fields.some(field => String(record[field] ?? '').toLowerCase().includes(query));
 
@@ -976,23 +1063,12 @@ const freshTag = (tab, id) => {
 };
 
 function renderNotes() {
-  const mine = ui.noteMode === 'mine';
-  $('segShared').setAttribute('aria-pressed', String(!mine));
-  $('segMine').setAttribute('aria-pressed', String(mine));
+  const {mine, locked} = showMode('notes');
   $('noteChips').hidden = mine;
   $('noteSearch').placeholder = mine ? 'Search my notes' : 'Search notes';
   $('noteSearch').setAttribute('aria-label', $('noteSearch').placeholder);
-  $('noteSearch').parentElement.hidden = mine && !vault;
-  $('lockForm').hidden = !mine || Boolean(vault);
-  $('mineBar').hidden = !mine || !vault;
-  if (mine) {
-    if (vault) renderMyNotes();
-    else {
-      if (!lockPrepared) prepareLock();
-      $('noteList').replaceChildren();
-    }
-    return;
-  }
+  if (locked) return;
+  if (mine) { renderMyNotes(); return; }
   const today = todayIso();
   const query = $('noteSearch').value.trim().toLowerCase();
   const categories = [...new Set([...listOf('Note categories'), ...book.data.Notes.map(note => note.category).filter(Boolean)])];
@@ -1027,35 +1103,28 @@ function renderNotes() {
     rest.length ? h('div', {class: 'list'}, rest.map(noteCard)) : null].filter(Boolean));
 }
 
-let lockPrepared = false, lockIsNew = false, mineRenders = 0;
+let lockPrepared = false, lockIsNew = false;
 const localDay = time => { const date = new Date(time); return Number.isNaN(date.getTime()) ? '' : date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); };
 function prepareLock(startNew) {
   lockPrepared = true;
   lockIsNew = startNew ?? knownLocks().size === 0;
-  $('lockH').textContent = lockIsNew ? 'Set a password for your notes' : 'My notes are locked';
+  $('lockH').textContent = lockIsNew ? 'Set a password for your personal items' : 'Your personal items are locked';
   $('lockRepeatBox').hidden = !lockIsNew;
   $('lockWarning').hidden = !lockIsNew;
   $('lockStartNew').hidden = true;
-  $('lockSubmit').textContent = lockIsNew ? 'Start my notes' : 'Open my notes';
+  $('lockSubmit').textContent = lockIsNew ? 'Start' : 'Open';
   $('lockPassword').setAttribute('autocomplete', lockIsNew ? 'new-password' : 'current-password');
   $('lockError').textContent = '';
   $('lockRepeat').value = '';
 }
-async function renderMyNotes() {
-  const run = ++mineRenders;
+function renderMyNotes() {
   const query = $('noteSearch').value.trim().toLowerCase();
-  const rows = book.data[PRIVATE];
-  const notes = [];
-  for (const row of rows) {
-    const note = await openLocked(row);
-    if (note) notes.push({row, note});
-  }
-  if (run !== mineRenders || !vault || ui.view !== 'notes' || ui.noteMode !== 'mine') return;
+  const notes = myItems('note').map(({row, item}) => ({row, note: item}));
   const shown = notes.filter(({note}) => note.broken || !query || [note.t, note.d].some(text => String(text || '').toLowerCase().includes(query)))
     .sort((a, b) => Boolean(b.note.p) - Boolean(a.note.p) || String(b.note.u || '').localeCompare(String(a.note.u || '')));
   const list = $('noteList');
   if (!shown.length) {
-    list.replaceChildren(h('p', {class: 'empty'}, query ? 'None of your notes match your search.' : 'No personal notes yet. Tap + to write one. Only you can read them.'));
+    list.replaceChildren(query ? h('p', {class: 'empty'}, 'None of your notes match your search.') : emptyMine('No personal notes yet. Tap + to write one. Only you can read them.'));
     return;
   }
   const mineCard = ({row, note}) => note.broken
@@ -1072,12 +1141,6 @@ async function renderMyNotes() {
     pinned.length && rest.length ? h('h2', {class: 'sec'}, 'Recent') : null,
     rest.length ? h('div', {class: 'list'}, rest.map(mineCard)) : null].filter(Boolean));
 }
-function setNoteMode(mode) {
-  ui.noteMode = mode;
-  localStorage.setItem(NOTE_MODE_KEY, mode);
-  $('noteSearch').value = '';
-  render();
-}
 
 const priorityRank = record => ({Urgent: 0, Normal: 1, Later: 2})[record.priority] ?? 1;
 const lastLine = text => String(text || '').trim().split('\n').filter(Boolean).pop() || '';
@@ -1085,7 +1148,7 @@ function workCard(work) {
   const today = todayIso();
   const overdue = isIso(work.due) && work.due < today;
   return card(() => openWork(work),
-    h('div', {class: 'row'}, h('span', {class: 'id'}, work.id), freshTag('works', work.id),
+    h('div', {class: 'row'}, work.id ? h('span', {class: 'id'}, work.id) : null, freshTag('works', work.id),
       work.priority === 'Urgent' ? h('span', {class: 'tag solid'}, 'Urgent') : work.priority === 'Later' ? tag('Later', 6) : null,
       work.status ? h('span', {class: 'end'}, tag(work.status)) : null),
     titleButton(work.description || '(No description)'),
@@ -1093,13 +1156,22 @@ function workCard(work) {
       work.due ? (overdue ? h('span', {class: 'red'}, '· Overdue since ' + showDate(work.due)) : '· Due ' + showDate(work.due)) : null,
       STEPS[work.repeats] ? h('span', {class: 'meta'}, '·', icon('repeat', 14), work.repeats) : null),
     lastLine(work.updates) ? h('p', {class: 'upd'}, lastLine(work.updates)) : null,
-    h('div', {class: 'act'}, h('p', {class: 'meta'}, work.assignedTo ? 'Assigned: ' + work.assignedTo + (work.phone ? ' · ' + work.phone : '') : 'Not assigned yet'),
+    h('div', {class: 'act'}, h('p', {class: 'meta'}, work.assignedTo ? 'Assigned: ' + work.assignedTo + (work.phone ? ' · ' + work.phone : '') : work.mine ? '' : 'Not assigned yet'),
       h('button', {type: 'button', class: 'btn out', onclick: () => openComplete(work)}, icon('check', 16), 'Complete')));
 }
+function myWorks() {
+  const works = myRecords('work');
+  return {pending: works.filter(work => !work.completedOn), completed: works.filter(work => work.completedOn)};
+}
 function renderWorks() {
+  const {mine, locked} = showMode('works');
+  if (locked) return;
   const query = $('workSearch').value.trim().toLowerCase();
+  $('workSearch').placeholder = mine ? 'Search my works' : 'Search works';
+  $('workSearch').setAttribute('aria-label', $('workSearch').placeholder);
   const fields = ['id', 'description', 'type', 'location', 'status', 'assignedTo', 'updates', 'finalRemark', 'doneBy'];
-  const pendingWorks = book.data.Works, completed = book.data.Completed;
+  const personal = mine ? myWorks() : null;
+  const pendingWorks = mine ? personal.pending : book.data.Works, completed = mine ? personal.completed : book.data.Completed;
   $('segPending').textContent = 'Pending · ' + pendingWorks.length;
   $('segCompleted').textContent = 'Completed · ' + completed.length;
   $('segPending').setAttribute('aria-pressed', String(ui.workList === 'pending'));
@@ -1117,8 +1189,9 @@ function renderWorks() {
       work.type === ui.workFilter))
       .sort((a, b) => priorityRank(a) - priorityRank(b) || (isIso(a.due) && a.due < today ? 0 : 1) - (isIso(b.due) && b.due < today ? 0 : 1) ||
         (isIso(a.due) ? a.due : '9999').localeCompare(isIso(b.due) ? b.due : '9999') || idNumber(a.id, 'W') - idNumber(b.id, 'W'));
-    list.replaceChildren(works.length ? h('div', {class: 'list'}, works.map(workCard)) :
-      h('p', {class: 'empty'}, query || ui.workFilter !== 'All' ? 'No pending works match.' : 'No pending works. Tap + to add one.'));
+    list.replaceChildren(works.length ? h('div', {class: 'list'}, works.map(workCard)) : query || ui.workFilter !== 'All' ?
+      h('p', {class: 'empty'}, 'No pending works match.') : mine ? emptyMine('No personal works pending. Tap + to add one. Only you can see them.') :
+      h('p', {class: 'empty'}, 'No pending works. Tap + to add one.'));
     return;
   }
   $('workChips').hidden = true;
@@ -1136,7 +1209,7 @@ function renderWorks() {
     return [h('h2', {class: 'month-head'}, key === 'other' ? 'Date not given' : monthName(key),
       h('span', {}, works.length + ' completed' + (total ? ' · spent ' + money(total) : ''))),
     h('div', {class: 'list'}, works.map(work => h('article', {class: 'card'},
-      h('div', {class: 'row'}, h('span', {class: 'id'}, work.id), freshTag('works', work.id), h('span', {class: 'end'}, tag('Completed ' + showDate(work.completedOn), 5))),
+      h('div', {class: 'row'}, work.id ? h('span', {class: 'id'}, work.id) : null, freshTag('works', work.id), h('span', {class: 'end'}, tag('Completed ' + showDate(work.completedOn), 5))),
       h('h3', {class: 'title-btn'}, work.description || '(No description)'),
       h('p', {class: 'meta'}, [work.type, work.location, work.doneBy ? 'Done by ' + work.doneBy : '', money(work.actualCost)].filter(Boolean).join(' · ')),
       work.finalRemark ? h('p', {class: 'upd'}, work.finalRemark) : null,
@@ -1159,21 +1232,28 @@ function dueText(routine, today) {
   if (days === 1) return 'Due tomorrow';
   return 'Due ' + showDate(routine.nextDue, {weekday: true}) + (days <= 14 ? ' · in ' + days + ' days' : '');
 }
+// Shared routines due, and my own while they are open.
 function routinesDue() {
   if (!book) return 0;
   const today = todayIso();
-  return book.data.Routines.filter(routine => ['overdue', 'soon'].includes(routineState(routine, today))).length;
+  return [...book.data.Routines, ...myRecords('routine')].filter(routine => ['overdue', 'soon'].includes(routineState(routine, today))).length;
 }
+// A personal routine keeps its own done log inside its lock.
+const ROUTINE_LOG_LIMIT = 36;
 function renderRoutines() {
+  const {mine, locked} = showMode('routines');
+  if (locked) return;
   const today = todayIso(), month = monthKey(today);
-  const routines = book.data.Routines;
+  const routines = mine ? myRecords('routine') : book.data.Routines;
+  const log = mine ? routines.flatMap(routine => (routine.log || []).map(entry => ({...entry, task: routine.task, type: routine.type}))) : book.data['Routine log'];
+  const typeOf = entry => entry.type ?? routines.find(routine => routine.id === entry.routineId)?.type;
   const types = [...new Set([...listOf('Routine types'), ...routines.map(routine => routine.type).filter(Boolean)])];
   const options = ['All', ...types];
   if (!options.includes(ui.routineFilter)) ui.routineFilter = 'All';
   chips($('routineChips'), options, ui.routineFilter, option => { ui.routineFilter = option; renderRoutines(); });
   const shown = routines.filter(routine => ui.routineFilter === 'All' || routine.type === ui.routineFilter);
-  const doneThisMonth = book.data['Routine log'].filter(entry => isIso(entry.date) && monthKey(entry.date) === month &&
-    (ui.routineFilter === 'All' || routines.find(routine => routine.id === entry.routineId)?.type === ui.routineFilter))
+  const doneThisMonth = log.filter(entry => isIso(entry.date) && monthKey(entry.date) === month &&
+    (ui.routineFilter === 'All' || typeOf(entry) === ui.routineFilter))
     .sort((a, b) => b.date.localeCompare(a.date));
   const groups = {overdue: [], soon: [], later: [], paused: []};
   for (const routine of shown) groups[routineState(routine, today)].push(routine);
@@ -1204,16 +1284,21 @@ function renderRoutines() {
       h('div', {}, h('p', {}, entry.task || entry.routineId), h('p', {}, ['Done ' + showDate(entry.date), entry.by ? 'by ' + entry.by : '', money(entry.amount)]
         .filter(Boolean).join(' · ')))))));
   }
-  $('routineList').replaceChildren(...(content.length ? content : [h('p', {class: 'empty'}, ui.routineFilter === 'All' ?
-    'No routines yet. Tap + to add bills, cleaning or reminders that repeat.' : 'No routines of this type.')]));
+  $('routineList').replaceChildren(...(content.length ? content : [ui.routineFilter !== 'All' ? h('p', {class: 'empty'}, 'No routines of this type.') :
+    mine ? emptyMine('No personal routines yet. Tap + to add your own bills or reminders that repeat. Only you can see them.') :
+    h('p', {class: 'empty'}, 'No routines yet. Tap + to add bills, cleaning or reminders that repeat.')]));
 }
 
 const scheduleEnd = entry => isIso(entry.end) && entry.end > entry.start ? entry.end : entry.start;
 function renderSchedules() {
+  const {mine, locked} = showMode('schedules');
+  $('shareSchedules').hidden = mine;
+  if (locked) return;
   const today = todayIso(), thisMonth = monthKey(today);
-  const entries = book.data.Schedules.filter(entry => isIso(entry.start)).sort((a, b) => a.start.localeCompare(b.start) ||
+  const all = mine ? myRecords('schedule') : book.data.Schedules;
+  const entries = all.filter(entry => isIso(entry.start)).sort((a, b) => a.start.localeCompare(b.start) ||
     String(a.time || '').localeCompare(String(b.time || '')));
-  const undated = book.data.Schedules.filter(entry => !isIso(entry.start));
+  const undated = all.filter(entry => !isIso(entry.start));
   const todays = entries.filter(entry => entry.start <= today && scheduleEnd(entry) >= today && entry.status !== 'Cancelled');
   $('todayLine').replaceChildren(h('b', {}, 'Today, ' + showDate(today, {weekday: true}) + ': '),
     todays.length ? todays.map(entry => entry.title).join(', ') : 'nothing scheduled.');
@@ -1253,13 +1338,14 @@ function renderSchedules() {
   const content = [...groups].flatMap(([key, items]) => [h('h2', {class: 'month-head'}, monthName(key)), h('div', {class: 'list'}, items.map(scheduleCard))]);
   if (undated.length) content.push(h('h2', {class: 'month-head'}, 'Date not clear'), h('div', {class: 'list'}, undated.map(entry =>
     card(() => openSchedule(entry), titleButton(entry.title || '(No title)'), h('p', {class: 'meta'}, 'Date in Excel: ' + (entry.start || 'empty'))))));
-  $('scheduleList').replaceChildren(...(content.length ? content : [h('p', {class: 'empty'}, 'No programs or events yet. Tap + to add one.')]));
+  $('scheduleList').replaceChildren(...(content.length ? content : [mine ? emptyMine('No personal schedules yet. Tap + to add one. Only you can see them.') :
+    h('p', {class: 'empty'}, 'No programs or events yet. Tap + to add one.')]));
 }
 
 // Orange: new or changed by others since you last looked. Grey: works pending, routines due.
 function renderBadges() {
   const fresh = {notes: unseenNotes().length, works: activity('works').size, routines: activity('routines').size, schedules: activity('schedules').size};
-  const other = {works: book ? book.data.Works.length : 0, routines: routinesDue()};
+  const other = {works: book ? book.data.Works.length + myWorks().pending.length : 0, routines: routinesDue()};
   for (const button of document.querySelectorAll('[data-tab]')) {
     const tab = button.dataset.tab;
     button.setAttribute('aria-current', tab === ui.view ? 'page' : 'false');
@@ -1281,7 +1367,10 @@ function render() {
   if (localStorage.getItem(SEEN_KEY) === null) markNotesSeen();
   if (seenActivity() === null) markActivitySeen();
   ({notes: renderNotes, works: renderWorks, routines: renderRoutines, schedules: renderSchedules})[ui.view]();
-  $('fab').setAttribute('aria-label', {notes: ui.noteMode === 'mine' ? 'Add a personal note' : 'Add a note', works: 'Add a work', routines: 'Add a routine', schedules: 'Add a schedule'}[ui.view]);
+  const mineView = isMineMode(ui.view);
+  $('fab').setAttribute('aria-label', (mineView ? {notes: 'Add a personal note', works: 'Add a personal work', routines: 'Add a personal routine', schedules: 'Add a personal schedule'}
+    : {notes: 'Add a note', works: 'Add a work', routines: 'Add a routine', schedules: 'Add a schedule'})[ui.view]);
+  $('fab').hidden = mineView && !vault;
   $('fab').title = $('fab').getAttribute('aria-label');
   renderBadges();
   const people = new Set([...listOf('People'), myName(), ...book.data.Works.map(work => work.assignedTo),
@@ -1396,21 +1485,14 @@ $('mineForm').addEventListener('submit', async event => {
   const error = $('mineError');
   const title = textValue($('mTitle')), details = $('mDetails').value.trim(), pinned = $('mPinned').checked;
   if (!title && !details) { error.textContent = 'Write a title or some details.'; return; }
-  if (!vault) { error.textContent = 'Your notes were locked. Open them again, then save.'; return; }
   const old = editingMine;
   if (old && old.note.t === title && old.note.d === details && Boolean(old.note.p) === pinned) { $('mineDialog').close(); return; }
-  const now = new Date().toISOString();
-  const key = old ? old.row.key : newKey();
-  const data = await lockNote(key, {t: title, d: details, p: pinned, c: old?.note.c || now, u: now});
-  if (data.length > MAX_LOCKED) { error.textContent = 'This note is too long for one Excel cell. Make it shorter or split it into two notes.'; return; }
-  const saved = old
-    ? userChange({type: 'edit', sheet: PRIVATE, key, set: {data}, before: {data: old.row.data}, label: 'Edit of a personal note'})
-    : userChange({type: 'add', sheet: PRIVATE, record: {key, owner: myName(), data}, label: 'New personal note'});
-  if (saved) $('mineDialog').close();
+  const saved = await saveMine('note', old && {row: old.row, item: old.note}, {t: title, d: details, p: pinned});
+  if (typeof saved === 'string') error.textContent = saved;
+  else if (saved) $('mineDialog').close();
 });
 $('mineDelete').onclick = () => {
-  if (!editingMine || !confirm('Delete this personal note? It cannot be brought back.')) return;
-  if (userChange({type: 'delete', sheet: PRIVATE, key: editingMine.row.key, label: 'Deleting a personal note'})) $('mineDialog').close();
+  if (editingMine) deleteMine($('mineDialog'), {row: editingMine.row, item: editingMine.note}, 'note');
 };
 $('mineDialog').addEventListener('close', () => { editingMine = null; $('mTitle').value = ''; $('mDetails').value = ''; });
 $('lockForm').addEventListener('submit', async event => {
@@ -1427,35 +1509,41 @@ $('lockForm').addEventListener('submit', async event => {
   try {
     if (lockIsNew) await startNotes(password);
     else if (!await unlockNotes(password)) {
-      error.textContent = 'No personal notes open with this password. Check it and try again. ' +
-        'If you have never made personal notes, tap “Start new personal notes”.';
+      error.textContent = 'Nothing opens with this password. Check it and try again. ' +
+        'If you have never made personal items, tap “Start new personal items”.';
       $('lockStartNew').hidden = false;
       return;
     }
     $('lockPassword').value = '';
     $('lockRepeat').value = '';
-    renderNotes();
+    render();
   } catch (problem) {
-    error.textContent = 'Could not open your notes. ' + problem.message;
+    error.textContent = 'Could not open your personal items. ' + problem.message;
   } finally {
     button.disabled = false;
     button.textContent = label;
   }
 });
 $('lockStartNew').onclick = () => { prepareLock(true); $('lockRepeat').focus(); };
-$('lockNow').onclick = () => lockNotes();
-// My notes lock themselves when the app has been in the background for a while.
+for (const button of document.querySelectorAll('.lock-now')) button.onclick = () => lockNotes();
+// Personal items lock themselves when the app has been in the background for a while.
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') hiddenAt = Date.now();
   else if (vault && hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) lockNotes();
 });
 
-let editingWork = null;
-function openWork(work = null) {
+let editingWork = null, workMine = false;
+// Which open form is changing a personal item (closed when the items are locked).
+const editingMineItem = dialog => ({mineDialog: true, workDialog: workMine, completeDialog: Boolean(completing?.mine),
+  routineDialog: routineMine, doneDialog: Boolean(doing?.mine), scheduleDialog: scheduleMine})[dialog.id] || false;
+function openWork(work = null, mine = work ? Boolean(work.mine) : isMineMode('works')) {
   if (needName()) return;
+  if (mine && !vault) return;
   editingWork = work;
-  $('workH').textContent = work ? 'Work ' + (work.id || '') : 'Add a work';
+  workMine = mine;
+  $('wMine').hidden = !mine;
+  $('workH').textContent = mine ? (work ? 'My work' : 'Add a personal work') : work ? 'Work ' + (work.id || '') : 'Add a work';
   fillSelect($('wType'), listOf('Work types'), work?.type);
   fillSelect($('wLocation'), listOf('Locations'), work?.location);
   $('wDesc').value = work?.description ?? '';
@@ -1476,7 +1564,7 @@ function openWork(work = null) {
   openDialog($('workDialog'));
 }
 const updateLine = text => showDate(todayIso(), {year: true}) + ' (' + myName() + '): ' + text.replace(/\s*\n\s*/g, ' ');
-$('workForm').addEventListener('submit', event => {
+$('workForm').addEventListener('submit', async event => {
   event.preventDefault();
   const values = {type: $('wType').value, location: $('wLocation').value, description: $('wDesc').value.trim(),
     status: $('wStatus').value, priority: $('wPriority').value, assignedTo: textValue($('wAssigned')), phone: textValue($('wPhone')),
@@ -1486,6 +1574,16 @@ $('workForm').addEventListener('submit', event => {
   if (values.repeats !== 'No' && !values.due) { $('workError').textContent = 'A work that repeats needs a due date.'; return; }
   const update = $('wUpdate').value.trim();
   const label = values.description.slice(0, 50);
+  if (workMine) {
+    const old = editingWork?.mine;
+    if (!old) values.enteredOn = todayIso();
+    if (update) values.updates = [old?.item.updates, updateLine(update)].filter(Boolean).join('\n');
+    if (old && !differences(old.item, values)) { $('workDialog').close(); return; }
+    const saved = await saveMine('work', old, values);
+    if (typeof saved === 'string') $('workError').textContent = saved;
+    else if (saved) $('workDialog').close();
+    return;
+  }
   if (editingWork) {
     if (!isIso(editingWork.due) && !values.due) values.due = editingWork.due ?? '';
     const diff = differences(editingWork, values);
@@ -1497,7 +1595,8 @@ $('workForm').addEventListener('submit', event => {
       updates: update ? updateLine(update) : ''}, label);
   }
 });
-$('workDelete').onclick = () => deleteRecord($('workDialog'), 'Works', editingWork, editingWork.description?.slice(0, 50) || 'this work');
+$('workDelete').onclick = () => workMine ? deleteMine($('workDialog'), editingWork.mine, 'work') :
+  deleteRecord($('workDialog'), 'Works', editingWork, editingWork.description?.slice(0, 50) || 'this work');
 $('workComplete').onclick = () => { const work = editingWork; $('workDialog').close(); openComplete(work); };
 
 let completing = null;
@@ -1508,7 +1607,7 @@ function completionNextDue(work, completedOn) {
 function openComplete(work) {
   if (needName()) return;
   completing = work;
-  $('completeH').textContent = 'Mark ' + work.id + ' complete';
+  $('completeH').textContent = work.id ? 'Mark ' + work.id + ' complete' : 'Mark complete';
   $('completeSub').textContent = [work.description, work.type, work.location].filter(Boolean).join(' · ');
   $('cDate').value = todayIso();
   $('cCost').value = '';
@@ -1519,11 +1618,12 @@ function openComplete(work) {
 }
 function showCompleteNote() {
   const next = completionNextDue(completing, $('cDate').value || todayIso());
-  $('cNote').textContent = 'This moves the work to the Completed list and to the Completed sheet in Excel. It can be reopened later.' +
+  $('cNote').textContent = (completing.mine ? 'This moves the work to your Completed list. It can be reopened later.' :
+    'This moves the work to the Completed list and to the Completed sheet in Excel. It can be reopened later.') +
     (next ? ' Because it repeats (' + completing.repeats.toLowerCase() + '), a new work is added, due ' + showDate(next, {year: true}) + '.' : '');
 }
 $('cDate').addEventListener('change', showCompleteNote);
-$('completeForm').addEventListener('submit', event => {
+$('completeForm').addEventListener('submit', async event => {
   event.preventDefault();
   const completedOn = $('cDate').value;
   const actualCost = numberValue($('cCost'));
@@ -1531,6 +1631,19 @@ $('completeForm').addEventListener('submit', event => {
   if (actualCost !== '' && !(actualCost >= 0)) { $('completeError').textContent = 'Enter the cost as a number.'; return; }
   const work = completing;
   const nextDue = completionNextDue(work, completedOn);
+  if (work.mine) {
+    const saved = await saveMine('work', work.mine, {completedOn, actualCost, doneBy: textValue($('cBy')), finalRemark: $('cRemark').value.trim()});
+    if (typeof saved === 'string') { $('completeError').textContent = saved; return; }
+    if (!saved) return;
+    if (nextDue) {
+      const {type, location, description, priority, assignedTo, phone, estCost, repeats} = work.mine.item;
+      await saveMine('work', null, {type, location, description, status: listOf('Work status')[0] || 'New', priority, assignedTo, phone, estCost,
+        due: nextDue, repeats, updates: '', enteredOn: completedOn});
+    }
+    $('completeDialog').close();
+    status('Moved to your Completed list.' + (nextDue ? ' The next one is due ' + showDate(nextDue, {year: true}) + '.' : ''));
+    return;
+  }
   if (userChange({type: 'complete', key: work.key, completedOn, actualCost, doneBy: textValue($('cBy')), finalRemark: $('cRemark').value.trim(),
     nextKey: nextDue ? newKey() : '', nextDue, nextStatus: listOf('Work status')[0] || 'New',
     label: 'Completing “' + String(work.description || work.id).slice(0, 50) + '”'})) {
@@ -1538,19 +1651,29 @@ $('completeForm').addEventListener('submit', event => {
     status(work.id + ' moved to Completed.' + (nextDue ? ' The next one is due ' + showDate(nextDue, {year: true}) + '.' : ''));
   }
 });
-function reopenWork(work) {
+async function reopenWork(work) {
   if (needName()) return;
-  if (!confirm('Reopen ' + work.id + ' and move it back to Pending?')) return;
+  if (!confirm('Reopen ' + (work.id || 'this work') + ' and move it back to Pending?')) return;
   const statuses = listOf('Work status');
+  if (work.mine) {
+    const saved = await saveMine('work', work.mine, {completedOn: '', doneBy: '', actualCost: '', finalRemark: '',
+      status: statuses.includes('In progress') ? 'In progress' : statuses[0] || 'New',
+      updates: [work.mine.item.updates, updateLine('Reopened')].filter(Boolean).join('\n')});
+    if (typeof saved === 'string') warn(saved);
+    return;
+  }
   userChange({type: 'reopen', key: work.key, status: statuses.includes('In progress') ? 'In progress' : statuses[0] || 'New',
     line: updateLine('Reopened'), label: 'Reopening “' + String(work.description || work.id).slice(0, 50) + '”'});
 }
 
-let editingRoutine = null;
-function openRoutine(routine = null) {
+let editingRoutine = null, routineMine = false;
+function openRoutine(routine = null, mine = routine ? Boolean(routine.mine) : isMineMode('routines')) {
   if (needName()) return;
+  if (mine && !vault) return;
   editingRoutine = routine;
-  $('routineH').textContent = routine ? 'Routine ' + (routine.id || '') : 'Add a routine';
+  routineMine = mine;
+  $('rMine').hidden = !mine;
+  $('routineH').textContent = mine ? (routine ? 'My routine' : 'Add a personal routine') : routine ? 'Routine ' + (routine.id || '') : 'Add a routine';
   $('rTask').value = routine?.task ?? '';
   fillSelect($('rType'), listOf('Routine types'), routine?.type ?? (ui.routineFilter !== 'All' ? ui.routineFilter : ''));
   fillSelect($('rRepeats'), REPEATS.filter(option => option !== 'No'), routine?.repeats || 'Every month');
@@ -1563,7 +1686,7 @@ function openRoutine(routine = null) {
   $('routineCalendar').hidden = !routine || !isIso(routine.nextDue);
   openDialog($('routineDialog'));
 }
-$('routineForm').addEventListener('submit', event => {
+$('routineForm').addEventListener('submit', async event => {
   event.preventDefault();
   const values = {task: textValue($('rTask')), type: $('rType').value, repeats: $('rRepeats').value, nextDue: $('rDue').value,
     remind: numberValue($('rRemind')), assignedTo: textValue($('rAssigned')), notes: $('rNotes').value.trim(),
@@ -1572,9 +1695,18 @@ $('routineForm').addEventListener('submit', event => {
   if (!values.nextDue) { $('routineError').textContent = 'Choose when it is next due.'; return; }
   if (values.remind !== '' && !(values.remind >= 0)) { $('routineError').textContent = 'Enter the reminder days as a number.'; return; }
   if (editingRoutine && editingRoutine.active !== 'No' && !editingRoutine.active) values.active = $('rPaused').checked ? 'No' : '';
+  if (routineMine) {
+    const old = editingRoutine?.mine;
+    if (old && !differences(old.item, values)) { $('routineDialog').close(); return; }
+    const saved = await saveMine('routine', old, values);
+    if (typeof saved === 'string') $('routineError').textContent = saved;
+    else if (saved) $('routineDialog').close();
+    return;
+  }
   saveRecord($('routineDialog'), 'Routines', editingRoutine, values, values.task);
 });
-$('routineDelete').onclick = () => deleteRecord($('routineDialog'), 'Routines', editingRoutine, editingRoutine.task || 'this routine');
+$('routineDelete').onclick = () => routineMine ? deleteMine($('routineDialog'), editingRoutine.mine, 'routine') :
+  deleteRecord($('routineDialog'), 'Routines', editingRoutine, editingRoutine.task || 'this routine');
 $('routineCalendar').onclick = () => routineCalendar(editingRoutine);
 
 let doing = null;
@@ -1595,13 +1727,24 @@ function openDone(routine) {
 $('dDate').addEventListener('change', () => {
   if ($('dDate').value) $('dNext').value = nextAfter(doing.nextDue, doing.repeats, $('dDate').value);
 });
-$('doneForm').addEventListener('submit', event => {
+$('doneForm').addEventListener('submit', async event => {
   event.preventDefault();
   const date = $('dDate').value, amount = numberValue($('dAmount')), nextDue = $('dNext').value;
   if (!date) { $('doneError').textContent = 'Enter the date it was done.'; return; }
   if (amount !== '' && !(amount >= 0)) { $('doneError').textContent = 'Enter the amount as a number.'; return; }
   if (!nextDue) { $('doneError').textContent = 'Choose when it is next due.'; return; }
   const routine = doing;
+  if (routine.mine) {
+    const item = routine.mine.item, by = textValue($('dBy')), note = $('dNote').value.trim();
+    const values = {lastDone: date, nextDue, log: [...(item.log || []), {date, amount, by, note}].slice(-ROUTINE_LOG_LIMIT)};
+    if (amount !== '') values.lastAmount = amount;
+    const saved = await saveMine('routine', routine.mine, values);
+    if (typeof saved === 'string') { $('doneError').textContent = saved; return; }
+    if (!saved) return;
+    $('doneDialog').close();
+    status('“' + routine.task + '” marked done. Next due ' + showDate(nextDue, {year: true}) + '.');
+    return;
+  }
   if (userChange({type: 'routineDone', key: routine.key, logKey: newKey(), date, amount, doneBy: textValue($('dBy')),
     note: $('dNote').value.trim(), nextDue, dueBefore: routine.nextDue ?? '', label: 'Marking “' + (routine.task || routine.id) + '” done'})) {
     $('doneDialog').close();
@@ -1609,11 +1752,14 @@ $('doneForm').addEventListener('submit', event => {
   }
 });
 
-let editingSchedule = null;
-function openSchedule(entry = null) {
+let editingSchedule = null, scheduleMine = false;
+function openSchedule(entry = null, mine = entry ? Boolean(entry.mine) : isMineMode('schedules')) {
   if (needName()) return;
+  if (mine && !vault) return;
   editingSchedule = entry;
-  $('scheduleH').textContent = entry ? 'Schedule ' + (entry.id || '') : 'Add a schedule';
+  scheduleMine = mine;
+  $('sMine').hidden = !mine;
+  $('scheduleH').textContent = mine ? (entry ? 'My schedule' : 'Add a personal schedule') : entry ? 'Schedule ' + (entry.id || '') : 'Add a schedule';
   $('sTitle').value = entry?.title ?? '';
   fillSelect($('sType'), listOf('Schedule types'), entry?.type);
   fillSelect($('sStatus'), SCHEDULE_STATUS, entry?.status || 'Confirmed');
@@ -1626,7 +1772,7 @@ function openSchedule(entry = null) {
   $('scheduleDelete').hidden = !entry;
   openDialog($('scheduleDialog'));
 }
-$('scheduleForm').addEventListener('submit', event => {
+$('scheduleForm').addEventListener('submit', async event => {
   event.preventDefault();
   const values = {title: textValue($('sTitle')), type: $('sType').value, status: $('sStatus').value, start: $('sStart').value,
     time: $('sTime').value, end: $('sEnd').value, place: textValue($('sPlace')), people: textValue($('sPeople')), details: $('sDetails').value.trim()};
@@ -1637,10 +1783,19 @@ $('scheduleForm').addEventListener('submit', event => {
     if (!values.start) values.start = editingSchedule.start;
     if (!values.time && editingSchedule.time && !/^\d{2}:\d{2}$/.test(editingSchedule.time)) values.time = editingSchedule.time;
     if (!values.end && editingSchedule.end && !isIso(editingSchedule.end)) values.end = editingSchedule.end;
-  } else values.by = myName();
+  } else if (!scheduleMine) values.by = myName();
+  if (scheduleMine) {
+    const old = editingSchedule?.mine;
+    if (old && !differences(old.item, values)) { $('scheduleDialog').close(); return; }
+    const saved = await saveMine('schedule', old, values);
+    if (typeof saved === 'string') $('scheduleError').textContent = saved;
+    else if (saved) $('scheduleDialog').close();
+    return;
+  }
   saveRecord($('scheduleDialog'), 'Schedules', editingSchedule, values, values.title);
 });
-$('scheduleDelete').onclick = () => deleteRecord($('scheduleDialog'), 'Schedules', editingSchedule, editingSchedule.title || 'this schedule');
+$('scheduleDelete').onclick = () => scheduleMine ? deleteMine($('scheduleDialog'), editingSchedule.mine, 'schedule') :
+  deleteRecord($('scheduleDialog'), 'Schedules', editingSchedule, editingSchedule.title || 'this schedule');
 
 // Calendar files (.ics): the phone's own calendar then reminds, even when the app is closed.
 const icsText = text => String(text || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
@@ -1947,11 +2102,15 @@ for (const dialog of document.querySelectorAll('dialog')) {
 }
 for (const holder of document.querySelectorAll('[data-icon]')) holder.prepend(icon(holder.dataset.icon, holder.dataset.icon === 'search' ? 18 : 22));
 $('fab').append(icon('plus', 26));
-$('segShared').onclick = () => setNoteMode('shared');
-$('segMine').onclick = () => setNoteMode('mine');
-$('segMine').prepend(icon('lock', 16));
-$('mineBar').prepend(icon('lock', 16));
-$('fab').onclick = () => ({notes: () => ui.noteMode !== 'mine' ? openNote() : vault ? openMine() : $('lockPassword').focus(), works: () => openWork(), routines: () => openRoutine(), schedules: () => openSchedule()})[ui.view]();
+for (const group of document.querySelectorAll('.mode-seg')) {
+  for (const button of group.querySelectorAll('button')) button.onclick = () => setMode(group.dataset.modeTab, button.dataset.mode);
+  group.querySelector('[data-mode=mine]').prepend(icon('lock', 16));
+}
+for (const bar of document.querySelectorAll('.mine-bar')) bar.prepend(icon('lock', 16));
+$('fab').onclick = () => {
+  if (isMineMode(ui.view) && !vault) { $('lockPassword').focus(); return; }
+  ({notes: () => isMineMode('notes') ? openMine() : openNote(), works: () => openWork(), routines: () => openRoutine(), schedules: () => openSchedule()})[ui.view]();
+};
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => showView(button.dataset.tab)));
 $('segPending').onclick = () => { ui.workList = 'pending'; renderWorks(); };
 $('segCompleted').onclick = () => { ui.workList = 'completed'; renderWorks(); };
