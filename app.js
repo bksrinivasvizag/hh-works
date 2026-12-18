@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -851,11 +851,12 @@ function renderNotes() {
       .filter(Boolean).join(' · ')));
   const pinned = notes.filter(note => note.pinned === 'Yes');
   const rest = notes.filter(note => note.pinned !== 'Yes');
-  list.replaceChildren(
+  // replaceChildren writes null as the text "null", so leave empty sections out.
+  list.replaceChildren(...[
     pinned.length ? h('h2', {class: 'sec'}, 'Pinned') : null,
     pinned.length ? h('div', {class: 'list'}, pinned.map(noteCard)) : null,
     pinned.length && rest.length ? h('h2', {class: 'sec'}, 'Recent') : null,
-    rest.length ? h('div', {class: 'list'}, rest.map(noteCard)) : null);
+    rest.length ? h('div', {class: 'list'}, rest.map(noteCard)) : null].filter(Boolean));
 }
 
 const priorityRank = record => ({Urgent: 0, Normal: 1, Later: 2})[record.priority] ?? 1;
