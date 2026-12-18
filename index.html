@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1F6F68">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HH Notes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>HH Notes &amp; Works</title>
+<script src="config.js"></script>
+<style>
+:root{--ground:#F6F4EF;--line:#E4E0D6;--line2:#DDD8CC;--ink:#1C2320;--ink2:#4A524E;--muted:#5F6762;
+  --accent:#1F6F68;--accent-d:#174F4A;--tint:#E3EFEC;--warn:#B54708;--red:#B42318;--green:#1E6B3A;--green-bg:#E2F1E6;
+  --amber:#7A4F00;--amber-bg:#FBF0D5;--grey-bg:#ECE8DF;
+  font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--ground)}
+*{box-sizing:border-box}
+body{margin:0}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #2E8F86;outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;background:var(--ground);padding:calc(10px + env(safe-area-inset-top)) 16px 6px}
+.topbar{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:8px}
+.appname{font-size:14px;font-weight:600;color:var(--muted);margin-right:auto}
+.badge{border:0;border-radius:999px;padding:4px 12px;min-height:32px;font-size:12px;font-weight:600;background:var(--green-bg);color:var(--green)}
+.badge[data-state=pending],.badge[data-state=saving],.badge[data-state=offline],.badge[data-state=signin]{background:var(--amber-bg);color:var(--amber)}
+.badge[data-state=error]{background:#FDE7E5;color:#8E1B12}
+.icon-btn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:#fff;display:grid;place-items:center;padding:0;color:var(--ink2)}
+#status{max-width:760px;margin:0 auto;padding:2px 16px 0;font-size:13px;color:var(--muted)}
+#status:empty{display:none}
+.alert{max-width:728px;margin:8px auto 0;display:flex;gap:10px;align-items:flex-start;background:#FDE7E5;color:#8E1B12;border-radius:12px;padding:10px 12px;font-size:14px}
+.alert p{flex:1;white-space:pre-wrap}
+@media (max-width:760px){.alert{margin:8px 16px 0}}
+main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-inset-bottom))}
+.view-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 12px}
+.view-title{font-size:28px;font-weight:700;letter-spacing:-.01em}
+.search{position:relative;margin-bottom:10px}
+.search svg{position:absolute;left:13px;top:13px;pointer-events:none}
+.search input{width:100%;height:44px;padding:0 12px 0 40px;border:1px solid var(--line2);border-radius:12px;background:#fff;font-size:16px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:6px;scrollbar-width:none}
+.chip{flex:none;height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:#fff;font-size:13px;font-weight:500;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.seg{display:flex;gap:4px;background:var(--grey-bg);padding:4px;border-radius:12px;margin-bottom:10px}
+.seg button{flex:1;height:40px;border:0;border-radius:9px;background:transparent;font-weight:600;font-size:14px;color:var(--ink2)}
+.seg button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 2px #1c232020}
+.sec{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
+.sec.red{color:var(--red)}
+.month-head{font-size:15px;font-weight:700;margin:18px 0 8px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.month-head span{font-size:13px;font-weight:500;color:var(--muted)}
+.list{display:flex;flex-direction:column;gap:10px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;cursor:pointer}
+.card:hover{border-color:#C9C3B5}
+.card.alert{border-color:#F1B8B2}
+.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tag{font-size:11px;font-weight:600;padding:3px 8px;border-radius:6px;letter-spacing:.02em}
+.tag.solid{background:var(--warn);color:#fff}
+.new{font-size:11px;font-weight:700;color:#fff;background:var(--warn);padding:3px 8px;border-radius:999px}
+.id{font-size:12px;font-weight:600;color:var(--muted)}
+.end{margin-left:auto}
+.title-btn{border:0;background:none;padding:0;text-align:left;font-size:16px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.body{font-size:14px;color:var(--ink2);white-space:pre-wrap;overflow-wrap:anywhere}
+.meta{font-size:13px;color:var(--muted);overflow-wrap:anywhere;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.upd{font-size:13px;color:var(--ink2);background:var(--ground);border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.act{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px}
+.btn{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:#fff;font-weight:600;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--ink)}
+.btn.out{border-color:var(--accent);color:var(--accent)}
+.btn.out:hover{background:var(--tint)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--red);border-color:#EDB4AE}
+.btn.small{min-height:36px;font-size:13px;padding:0 12px}
+.red{color:var(--red);font-weight:600}
+.due{font-size:12px;font-weight:600;color:var(--accent-d)}
+.empty{padding:28px 8px;text-align:center;color:var(--muted);font-size:14px}
+.summary{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;font-size:13px;color:var(--ink2)}
+.summary b{color:var(--ink)}
+.bar{height:6px;border-radius:3px;background:var(--grey-bg);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
+.today{font-size:13px;color:var(--accent-d);background:var(--tint);border-radius:10px;padding:10px 12px}
+.sched{flex-direction:row;gap:14px}
+.sched>.grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.dateblock{flex:none;width:52px;border-radius:10px;background:var(--accent);color:#fff;display:flex;flex-direction:column;align-items:center;padding:8px 0;align-self:flex-start}
+.dateblock b{font-size:20px;line-height:1.15}
+.dateblock span{font-size:11px;font-weight:600;text-transform:uppercase}
+.past .dateblock{background:var(--grey-bg);color:var(--ink2)}
+.past .title-btn{color:var(--ink2)}
+.legs{border-left:2px solid #B7D3CE;padding-left:10px;display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--muted)}
+.legs b{color:var(--ink)}
+.done-row{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.done-row div{flex:1;min-width:0}
+.done-row p:first-child{font-size:14px;font-weight:600}
+.done-row p:last-child{font-size:12px;color:var(--muted)}
+.more{display:block;margin:14px auto 0}
+.welcome{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;display:grid;gap:12px;margin-top:12px}
+.welcome h1{font-size:22px}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
+.tabs-in{max-width:760px;margin:0 auto;display:flex}
+.tabs button{flex:1;border:0;background:none;min-height:66px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:500;color:var(--muted);padding:6px 0 8px}
+.tabs .pill{position:relative;padding:4px 18px;border-radius:999px;display:flex}
+.tabs button[aria-current=page]{color:var(--accent);font-weight:700}
+.tabs button[aria-current=page] .pill{background:var(--tint)}
+.count{position:absolute;top:-2px;right:2px;min-width:18px;height:18px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.fab{position:fixed;right:max(16px,calc(50vw - 364px));bottom:calc(84px + env(safe-area-inset-bottom));z-index:7;width:56px;height:56px;border-radius:16px;border:0;background:var(--accent);color:#fff;display:grid;place-items:center;box-shadow:0 6px 16px #1c23202e}
+dialog{border:0;border-radius:18px;padding:0;width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 20px);color:inherit;background:#fff}
+dialog::backdrop{background:#1c232073}
+dialog form{padding:18px;display:grid;gap:12px}
+dialog h2{font-size:20px;font-weight:700}
+.field{display:grid;gap:5px;font-size:13px;font-weight:600;color:#2B332F}
+.field input,.field select,.field textarea{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line2);border-radius:10px;background:#fff;font-size:16px;font-weight:400;color:var(--ink)}
+.field textarea{resize:vertical;min-height:76px;field-sizing:content;max-height:40vh}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.two>*{min-width:0}
+.check{display:flex;align-items:center;gap:10px;font-size:15px;min-height:44px}
+.check input{width:20px;height:20px;accent-color:var(--accent)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.actions .spacer{flex:1}
+.note-box{font-size:13px;color:var(--ink2);background:var(--ground);border-radius:10px;padding:10px 12px}
+.error{color:var(--red);font-size:14px}
+.error:empty{display:none}
+.log{font-size:13px;white-space:pre-wrap;background:var(--ground);border-radius:10px;padding:10px 12px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.hint{font-size:12px;font-weight:400;color:var(--muted)}
+.account{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media (max-width:899px){dialog{margin:calc(8px + env(safe-area-inset-top)) auto auto}}
+</style>
+</head>
+<body>
+<div class="top"><div class="topbar">
+ <span class="appname">HH Notes &amp; Works</span>
+ <button type="button" id="fileState" class="badge" hidden></button>
+ <button type="button" id="settingsBtn" class="icon-btn" aria-label="Settings" title="Settings"></button>
+</div></div>
+<p id="status" role="status">Loading…</p>
+<div id="alert" class="alert" role="alert" hidden><p id="alertText"></p><button type="button" class="btn small" id="alertClose">OK</button></div>
+<main>
+ <section id="welcome" class="welcome" hidden>
+  <h1>Welcome</h1>
+  <p id="welcomeText">Sign in with the Microsoft account whose OneDrive keeps the notes and works file.</p>
+  <div><button type="button" class="btn primary" id="welcomeSignIn">Sign in with Microsoft</button></div>
+ </section>
+ <section id="view-notes" class="view" hidden>
+  <div class="view-head"><h1 class="view-title">Notes</h1></div>
+  <div class="search" data-icon="search"><input id="noteSearch" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off"></div>
+  <div class="chips" id="noteChips" role="group" aria-label="Show notes"></div>
+  <div id="noteList"></div>
+ </section>
+ <section id="view-works" class="view" hidden>
+  <div class="view-head"><h1 class="view-title">Works</h1></div>
+  <div class="seg" role="group" aria-label="Work lists">
+   <button type="button" id="segPending" aria-pressed="true">Pending</button>
+   <button type="button" id="segCompleted" aria-pressed="false">Completed</button>
+  </div>
+  <div class="search" data-icon="search"><input id="workSearch" type="search" placeholder="Search works" aria-label="Search works" autocomplete="off"></div>
+  <div class="chips" id="workChips" role="group" aria-label="Show works"></div>
+  <div id="workList"></div>
+ </section>
+ <section id="view-routines" class="view" hidden>
+  <div class="view-head"><h1 class="view-title">Routines</h1></div>
+  <div id="routineSummary" class="summary"></div>
+  <div class="chips" id="routineChips" role="group" aria-label="Show routines"></div>
+  <div id="routineList"></div>
+ </section>
+ <section id="view-schedules" class="view" hidden>
+  <div class="view-head"><h1 class="view-title">Schedules</h1>
+   <button type="button" class="btn small" id="shareSchedules">Share</button></div>
+  <p class="today" id="todayLine"></p>
+  <div id="scheduleList"></div>
+  <button type="button" class="btn more" id="showEarlier">Show earlier months</button>
+ </section>
+</main>
+<button type="button" class="fab" id="fab" aria-label="Add" title="Add" hidden></button>
+<nav class="tabs" aria-label="Sections" id="tabs" hidden><div class="tabs-in">
+ <button type="button" data-tab="notes"><span class="pill" data-icon="note"></span>Notes</button>
+ <button type="button" data-tab="works"><span class="pill" data-icon="wrench"></span>Works</button>
+ <button type="button" data-tab="routines"><span class="pill" data-icon="repeat"></span>Routines</button>
+ <button type="button" data-tab="schedules"><span class="pill" data-icon="calendar"></span>Schedules</button>
+</div></nav>
+<datalist id="people"></datalist>
+
+<dialog id="noteDialog" aria-labelledby="noteH">
+ <form id="noteForm" novalidate>
+  <h2 id="noteH" tabindex="-1">New note</h2>
+  <label class="field">Title<input id="nTitle" maxlength="200" autocomplete="off"></label>
+  <label class="field">Details<textarea id="nDetails" maxlength="4000" rows="4"></textarea></label>
+  <div class="two">
+   <label class="field">Category<select id="nCategory"></select></label>
+   <label class="field">Date<input id="nDate" type="date"></label>
+  </div>
+  <div class="two">
+   <label class="field">Written by<input id="nBy" list="people" maxlength="60" autocomplete="off"></label>
+   <label class="field">Hide after<input id="nExpires" type="date"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="nPinned">Pin to the top</label>
+  <p class="error" id="noteError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn danger" id="noteDelete">Delete</button>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="workDialog" aria-labelledby="workH">
+ <form id="workForm" novalidate>
+  <h2 id="workH" tabindex="-1">Add a work</h2>
+  <div class="two">
+   <label class="field">Work type<select id="wType"></select></label>
+   <label class="field">Location<select id="wLocation"></select></label>
+  </div>
+  <label class="field">What needs doing<textarea id="wDesc" maxlength="2000" rows="2"></textarea></label>
+  <div class="two">
+   <label class="field">Present status<select id="wStatus"></select></label>
+   <label class="field">Priority<select id="wPriority"></select></label>
+  </div>
+  <div class="two">
+   <label class="field">Assigned to<input id="wAssigned" list="people" maxlength="80" autocomplete="off"></label>
+   <label class="field">Phone<input id="wPhone" type="tel" maxlength="40" autocomplete="off"></label>
+  </div>
+  <div class="two">
+   <label class="field">Estimated cost (₹)<input id="wCost" type="number" min="0" step=".01" inputmode="decimal"></label>
+   <label class="field">Due date<input id="wDue" type="date"></label>
+  </div>
+  <label class="field">Repeats<select id="wRepeats"></select></label>
+  <div id="wLogBox" class="field" hidden>Updates so far<div class="log" id="wLog"></div></div>
+  <label class="field">Add an update<textarea id="wUpdate" maxlength="1000" rows="2" placeholder="For example: plumber came, a new tap is needed"></textarea></label>
+  <p class="hint" id="wEntered"></p>
+  <p class="error" id="workError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn danger" id="workDelete">Delete</button>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="button" class="btn out" id="workComplete">Complete</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="completeDialog" aria-labelledby="completeH">
+ <form id="completeForm" novalidate>
+  <h2 id="completeH" tabindex="-1">Mark complete</h2>
+  <p class="hint" id="completeSub"></p>
+  <div class="two">
+   <label class="field">Completed on<input id="cDate" type="date"></label>
+   <label class="field">Actual cost (₹)<input id="cCost" type="number" min="0" step=".01" inputmode="decimal"></label>
+  </div>
+  <label class="field">Done by<input id="cBy" list="people" maxlength="80" autocomplete="off"></label>
+  <label class="field">Final remark<textarea id="cRemark" maxlength="1000" rows="2" placeholder="What was done"></textarea></label>
+  <p class="note-box" id="cNote"></p>
+  <p class="error" id="completeError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary">Mark complete</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="routineDialog" aria-labelledby="routineH">
+ <form id="routineForm" novalidate>
+  <h2 id="routineH" tabindex="-1">Add a routine</h2>
+  <label class="field">Task<input id="rTask" maxlength="200" autocomplete="off" placeholder="For example: Electricity bill payment"></label>
+  <div class="two">
+   <label class="field">Type<select id="rType"></select></label>
+   <label class="field">Repeats<select id="rRepeats"></select></label>
+  </div>
+  <div class="two">
+   <label class="field">Next due<input id="rDue" type="date"></label>
+   <label class="field">Remind days before<input id="rRemind" type="number" min="0" max="60" step="1" inputmode="numeric"></label>
+  </div>
+  <label class="field">Assigned to<input id="rAssigned" list="people" maxlength="80" autocomplete="off"></label>
+  <label class="field">Notes<textarea id="rNotes" maxlength="1000" rows="2"></textarea></label>
+  <label class="check"><input type="checkbox" id="rPaused">Paused (don't show as due)</label>
+  <p class="error" id="routineError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn danger" id="routineDelete">Delete</button>
+   <button type="button" class="btn" id="routineCalendar">Add to my calendar</button>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="doneDialog" aria-labelledby="doneH">
+ <form id="doneForm" novalidate>
+  <h2 id="doneH" tabindex="-1">Mark done</h2>
+  <div class="two">
+   <label class="field">Done on<input id="dDate" type="date"></label>
+   <label class="field"><span id="dAmountLabel">Amount (₹)</span><input id="dAmount" type="number" min="0" step=".01" inputmode="decimal"></label>
+  </div>
+  <label class="field">Done by<input id="dBy" list="people" maxlength="80" autocomplete="off"></label>
+  <label class="field">Note<textarea id="dNote" maxlength="1000" rows="2"></textarea></label>
+  <label class="field">Next due<input id="dNext" type="date"></label>
+  <p class="error" id="doneError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary" id="doneSubmit">Mark done</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="scheduleDialog" aria-labelledby="scheduleH">
+ <form id="scheduleForm" novalidate>
+  <h2 id="scheduleH" tabindex="-1">Add a schedule</h2>
+  <label class="field">Title<input id="sTitle" maxlength="200" autocomplete="off" placeholder="For example: Baba Milan"></label>
+  <div class="two">
+   <label class="field">Type<select id="sType"></select></label>
+   <label class="field">Status<select id="sStatus"></select></label>
+  </div>
+  <div class="two">
+   <label class="field">Date<input id="sStart" type="date"></label>
+   <label class="field">Time<input id="sTime" type="time"></label>
+  </div>
+  <div class="two">
+   <label class="field">End or arrival date<input id="sEnd" type="date"></label>
+   <label class="field">Place<input id="sPlace" maxlength="120" autocomplete="off"></label>
+  </div>
+  <label class="field">People<input id="sPeople" list="people" maxlength="200" autocomplete="off"></label>
+  <label class="field">Details<textarea id="sDetails" maxlength="2000" rows="2" placeholder="Train, return plan, anything to remember"></textarea></label>
+  <p class="error" id="scheduleError" role="alert"></p>
+  <div class="actions">
+   <button type="button" class="btn danger" id="scheduleDelete">Delete</button>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close>Cancel</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="settingsDialog" aria-labelledby="settingsH">
+ <form id="settingsForm" novalidate>
+  <h2 id="settingsH" tabindex="-1">Settings</h2>
+  <p class="note-box" id="settingsIntro" hidden>Please enter your name first. It shows others who wrote a note or did a work.</p>
+  <label class="field">Your name<input id="setName" maxlength="60" autocomplete="name"><span class="hint">Shown as who wrote or did something. Each device keeps its own name.</span></label>
+  <div class="field">Microsoft account
+   <p class="hint" id="accountText"></p>
+   <div class="account">
+    <button type="button" class="btn small" id="signIn">Sign in with Microsoft</button>
+    <button type="button" class="btn small" id="syncNow">Sync now</button>
+    <button type="button" class="btn small danger" id="signOut">Sign out</button>
+   </div>
+  </div>
+  <p class="hint" id="fileInfo"></p>
+  <p class="hint">To change the dropdown choices (work types, locations and so on), edit the <b>Lists</b> sheet in the Excel file.</p>
+  <p class="hint" id="appVersion"></p>
+  <p class="error" id="settingsError" role="alert"></p>
+  <div class="actions">
+   <a class="btn" id="openExcel" target="_blank" rel="noopener" hidden>Open the Excel file</a>
+   <span class="spacer"></span>
+   <button type="button" class="btn" data-close id="settingsClose">Close</button>
+   <button type="submit" class="btn primary">Save</button>
+  </div>
+ </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
