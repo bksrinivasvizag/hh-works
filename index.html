@@ -124,6 +124,18 @@ dialog h2{font-size:20px;font-weight:700}
 .log{font-size:13px;white-space:pre-wrap;background:var(--ground);border-radius:10px;padding:10px 12px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
 .hint{font-size:12px;font-weight:400;color:var(--muted)}
 .account{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.list-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.edit-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;max-height:48vh;overflow-y:auto;overflow-x:hidden}
+.edit-list li{display:flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:10px;padding:4px 4px 4px 12px;min-height:48px}
+.edit-list li>span{flex:1;font-size:15px;overflow-wrap:anywhere}
+.edit-list li input{flex:1;width:0;min-width:0;min-height:38px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;font-size:16px}
+.edit-list .empty-choice{color:var(--muted);font-size:14px}
+.mini{width:38px;height:38px;flex:none;border-radius:8px;border:0;background:none;display:inline-grid;place-items:center;padding:0;color:var(--ink2)}
+.mini:hover{background:var(--ground)}
+.mini.red{color:var(--red)}
+.mini:disabled{opacity:.25}
+.add-row{display:flex;gap:8px}
+.add-row input{flex:1;min-width:0}
 @media (max-width:899px){dialog{margin:calc(8px + env(safe-area-inset-top)) auto auto}}
 </style>
 </head>
@@ -344,7 +356,10 @@ dialog h2{font-size:20px;font-weight:700}
    </div>
   </div>
   <p class="hint" id="fileInfo"></p>
-  <p class="hint">To change the dropdown choices (work types, locations and so on), edit the <b>Lists</b> sheet in the Excel file.</p>
+  <div class="field" id="listsBox" hidden>Dropdown lists
+   <span class="hint">Add, rename, remove or reorder the choices. Changes reach every phone.</span>
+   <div class="list-buttons" id="listButtons"></div>
+  </div>
   <p class="hint" id="appVersion"></p>
   <p class="error" id="settingsError" role="alert"></p>
   <div class="actions">
@@ -353,6 +368,18 @@ dialog h2{font-size:20px;font-weight:700}
    <button type="button" class="btn" data-close id="settingsClose">Close</button>
    <button type="submit" class="btn primary">Save</button>
   </div>
+ </form>
+</dialog>
+<dialog id="listDialog" aria-labelledby="listH">
+ <form id="listForm" novalidate>
+  <h2 id="listH" tabindex="-1">List</h2>
+  <p class="hint" id="listHint"></p>
+  <ul class="edit-list" id="listItems"></ul>
+  <label class="field">Add a choice
+   <span class="add-row"><input id="listNew" maxlength="60" autocomplete="off"><button type="submit" class="btn primary">Add</button></span>
+  </label>
+  <p class="error" id="listError" role="alert"></p>
+  <div class="actions"><button type="button" class="btn" data-close>Done</button></div>
  </form>
 </dialog>
 <script src="app.js"></script>

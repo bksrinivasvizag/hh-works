@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -56,6 +56,21 @@ const LISTS = [
   ['Routine types', ['Bill', 'Cleaning', 'Service', 'Reminder']],
   ['People', []],
 ];
+// Which columns use each list, so renaming a choice also renames it where it is already used.
+const LIST_FIELDS = {'Work types': [['Works', 'type'], ['Completed', 'type']], 'Locations': [['Works', 'location'], ['Completed', 'location']],
+  'Work status': [['Works', 'status']], 'Note categories': [['Notes', 'category']], 'Schedule types': [['Schedules', 'type']],
+  'Routine types': [['Routines', 'type']]};
+const LIST_HELP = {
+  'Work types': 'Used for “Work type” in Works.',
+  'Locations': 'Used for “Location” in Works.',
+  'Work status': 'Used for “Present status” in Works. The first one is given to new works.',
+  'Note categories': 'Used for “Category” in Notes and for the buttons at the top of Notes.',
+  'Schedule types': 'Used for “Type” in Schedules.',
+  'Routine types': 'Used for “Type” in Routines. A routine of type “Bill” gets a “Mark paid” button.',
+  'People': 'Names suggested when typing “Assigned to” or “Done by”.',
+};
+// Words already used by the filter buttons.
+const RESERVED = {'Note categories': ['All', 'Hidden'], 'Work types': ['All', 'Urgent', 'Overdue'], 'Routine types': ['All']};
 const PRIORITIES = ['Urgent', 'Normal', 'Later'];
 const REPEATS = ['No', 'Every week', 'Every 2 weeks', 'Every month', 'Every 2 months', 'Every 3 months', 'Every 6 months', 'Every year'];
 const SCHEDULE_STATUS = ['Confirmed', 'To be confirmed', 'Cancelled'];
@@ -319,7 +334,7 @@ function readLists(book, grid) {
       const value = grid[row]?.[column];
       if (!isBlank(value)) values.push(String(value).trim());
     }
-    if (values.length || name === 'People') book.lists[name] = [...new Set(values)];
+    book.lists[name] = [...new Set(values)];
   });
 }
 function convert(value, kind, date1904) {
@@ -595,6 +610,46 @@ function applyChange(book, change) {
     remember(book, change, 'Marked done', 'Routines', routine.id, routine.task + (change.amount !== '' ? ', ' + money(change.amount) : ''));
     return routine;
   }
+  if (type === 'list') {
+    // Dropdown choices, edited in Settings. Kept in the Lists sheet.
+    const items = book.lists[change.list];
+    if (!items) throw conflict('the list is not in the file');
+    const at = text => items.findIndex(item => item.toLowerCase() === String(text).trim().toLowerCase());
+    const where = at(change.value);
+    if (change.op === 'add') {
+      if (where >= 0) return ALREADY_DONE;
+      items.push(change.value);
+      remember(book, change, 'List choice added', 'Lists', change.list, change.value);
+    } else if (change.op === 'rename') {
+      const taken = at(change.to);
+      if (where < 0) {
+        if (taken >= 0) return ALREADY_DONE;
+        throw conflict('it was renamed or removed on another device');
+      }
+      if (taken >= 0 && taken !== where) throw conflict('“' + change.to + '” is already in the list');
+      if (items[where] === change.to) return ALREADY_DONE;
+      const old = items[where];
+      items[where] = change.to;
+      // Items that use the old name get the new one, so filters and lists stay together.
+      let count = 0;
+      for (const [sheet, field] of LIST_FIELDS[change.list] || []) {
+        for (const record of book.data[sheet]) if (record[field] === old) { record[field] = change.to; count++; }
+      }
+      remember(book, change, 'List choice renamed', 'Lists', change.list, old + ' → ' + change.to +
+        (count ? ' (' + count + ' item' + (count === 1 ? '' : 's') + ' updated)' : ''));
+    } else if (change.op === 'delete') {
+      if (where < 0) return ALREADY_DONE;
+      items.splice(where, 1);
+      remember(book, change, 'List choice removed', 'Lists', change.list, change.value);
+    } else if (change.op === 'move') {
+      if (where < 0) return ALREADY_DONE;
+      const target = Math.max(0, Math.min(change.index, items.length - 1));
+      if (target === where) return ALREADY_DONE;
+      items.splice(target, 0, ...items.splice(where, 1));
+      remember(book, change, 'List order changed', 'Lists', change.list, items[target] + ' moved to place ' + (target + 1));
+    } else unsupported('Unknown list change.');
+    return items;
+  }
   unsupported('Unknown change.');
 }
 
@@ -691,6 +746,11 @@ const ICONS = {
   check: ['M5 12l5 5 9-10'],
   done: ['C12 12 9', 'M8 12l3 3 5-6'],
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8', 'M10 20a2 2 0 0 0 4 0'],
+  up: ['M12 19V5', 'M6 11l6-6 6 6'],
+  down: ['M12 5v14', 'M6 13l6 6 6-6'],
+  edit: ['M4 20h4L19 9l-4-4L4 16z', 'M13 7l4 4'],
+  close: ['M6 6l12 12M18 6L6 18'],
+  trash: ['M4 7h16', 'M10 11v6M14 11v6', 'M6 7l1 13h10l1-13', 'M9 7V4h6v3'],
 };
 function icon(name, size = 22, label) {
   const svg = document.createElementNS(SVG, 'svg');
@@ -748,7 +808,7 @@ function chips(container, options, selected, choose) {
 }
 const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', noteFilter: 'All', workList: 'pending', workFilter: 'All',
   routineFilter: 'All', showEarlier: false, freshNotes: new Set()};
-const listOf = name => book?.lists[name]?.length ? book.lists[name] : (LISTS.find(([title]) => title === name)?.[1] || []);
+const listOf = name => book?.lists[name] ?? LISTS.find(([title]) => title === name)?.[1] ?? [];
 const matches = (record, query, fields) => !query || fields.some(field => String(record[field] ?? '').toLowerCase().includes(query));
 
 function seenNotes() {
@@ -987,6 +1047,8 @@ function renderBadges() {
 }
 function render() {
   const ready = Boolean(book);
+  if (ready && $('listDialog').open) renderListEditor();
+  if ($('settingsDialog').open) renderListButtons();
   $('welcome').hidden = ready;
   $('tabs').hidden = !ready;
   $('fab').hidden = !ready;
@@ -1339,6 +1401,7 @@ function openSettings(askName = false) {
   showAccount();
   $('appVersion').textContent = 'App version ' + APP_VERSION + '.';
   $('settingsError').textContent = '';
+  renderListButtons();
   if (!$('settingsDialog').open) $('settingsDialog').showModal();
   (askName ? $('setName') : $('settingsH')).focus();
 }
@@ -1363,6 +1426,92 @@ $('settingsForm').addEventListener('submit', event => {
   render();
 });
 $('settingsDialog').addEventListener('cancel', event => { if (!myName()) event.preventDefault(); });
+
+// Dropdown lists: add, rename, delete and reorder choices. Each edit is a change like any other,
+// so it reaches every device and is merged safely when several people edit at the same time.
+function renderListButtons() {
+  $('listsBox').hidden = !book;
+  if (!book) return;
+  $('listButtons').replaceChildren(...LISTS.map(([name]) => h('button', {type: 'button', class: 'btn small',
+    onclick: () => openListEditor(name)}, name + ' · ' + listOf(name).length)));
+}
+let editingList = '', renaming = null;
+function openListEditor(name) {
+  if (!myName()) { $('settingsError').textContent = 'Enter your name and tap Save first.'; $('setName').focus(); return; }
+  editingList = name;
+  renaming = null;
+  $('listH').textContent = name;
+  $('listHint').textContent = LIST_HELP[name] + ' Removing a choice does not change items that already use it.';
+  $('listNew').value = '';
+  $('listError').textContent = '';
+  renderListEditor();
+  $('listDialog').showModal();
+  $('listH').focus();
+}
+function listChange(change, label) {
+  $('listError').textContent = '';
+  const ok = userChange({type: 'list', list: editingList, ...change, label});
+  if (!ok) $('listError').textContent = $('alertText').textContent.split('\n').pop() || 'Not saved.';
+  return ok;
+}
+function checkChoice(text, except) {
+  const value = text.trim().replace(/\s+/g, ' ');
+  if (!value) return [null, 'Type a name.'];
+  if ((RESERVED[editingList] || []).some(word => word.toLowerCase() === value.toLowerCase())) return [null, '“' + value + '” is already used by a filter button. Choose another name.'];
+  if (listOf(editingList).some(item => item.toLowerCase() === value.toLowerCase() && item !== except)) return [null, '“' + value + '” is already in the list.'];
+  return [value, ''];
+}
+function renderListEditor() {
+  const items = listOf(editingList);
+  const mini = (name, label, onclick, extra = {}) => h('button', {type: 'button', class: 'mini' + (name === 'trash' ? ' red' : ''),
+    'aria-label': label, title: label, onclick, ...extra}, icon(name, 18));
+  const focused = document.activeElement?.dataset?.choice;
+  $('listItems').replaceChildren(...items.map((item, index) => {
+    if (renaming && renaming.from === item) {
+      const input = h('input', {value: renaming.text, maxlength: 60, 'aria-label': 'New name for ' + item});
+      input.addEventListener('input', () => { renaming.text = input.value; });
+      const save = () => {
+        const [value, error] = checkChoice(input.value, item);
+        if (!value) { $('listError').textContent = error; input.focus(); return; }
+        renaming = null;
+        if (value !== item) listChange({op: 'rename', value: item, to: value}, 'Renaming “' + item + '” in ' + editingList);
+        renderListEditor();
+      };
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); save(); }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); renaming = null; renderListEditor(); }
+      });
+      setTimeout(() => input.focus(), 0);
+      return h('li', {}, input, h('button', {type: 'button', class: 'btn small primary', onclick: save}, 'Save'),
+        mini('close', 'Cancel renaming', () => { renaming = null; $('listError').textContent = ''; renderListEditor(); }));
+    }
+    return h('li', {}, h('span', {}, item),
+      mini('up', 'Move ' + item + ' up', () => listChange({op: 'move', value: item, index: index - 1}, 'Moving “' + item + '”'),
+        {disabled: index === 0, 'data-choice': item + '|up'}),
+      mini('down', 'Move ' + item + ' down', () => listChange({op: 'move', value: item, index: index + 1}, 'Moving “' + item + '”'),
+        {disabled: index === items.length - 1, 'data-choice': item + '|down'}),
+      mini('edit', 'Rename ' + item, () => { renaming = {from: item, text: item}; $('listError').textContent = ''; renderListEditor(); }),
+      mini('trash', 'Remove ' + item, () => {
+        if (confirm('Remove “' + item + '” from ' + editingList + '? Items that already use it keep it.')) {
+          listChange({op: 'delete', value: item}, 'Removing “' + item + '” from ' + editingList);
+        }
+      }));
+  }));
+  if (!items.length) $('listItems').append(h('li', {class: 'empty-choice'}, 'No choices yet. Add one below.'));
+  // Keep the keyboard on the arrow that was just used.
+  if (focused) $('listItems').querySelector('[data-choice="' + CSS.escape(focused) + '"]:not(:disabled)')?.focus();
+}
+$('listForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const [value, error] = checkChoice($('listNew').value);
+  if (!value) { $('listError').textContent = error; $('listNew').focus(); return; }
+  if (listChange({op: 'add', value}, 'Adding “' + value + '” to ' + editingList)) {
+    $('listNew').value = '';
+    $('listNew').focus();
+    $('listItems').lastElementChild?.scrollIntoView({block: 'nearest'});
+  }
+});
+$('listDialog').addEventListener('close', () => { renaming = null; renderListButtons(); });
 $('settingsBtn').append(icon('gear', 20));
 $('settingsBtn').onclick = () => openSettings();
 for (const dialog of document.querySelectorAll('dialog')) {
