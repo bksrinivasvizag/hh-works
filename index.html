@@ -109,6 +109,7 @@ nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border
 .tabs button[aria-current=page]{color:var(--accent);font-weight:700}
 .tabs button[aria-current=page] .pill{background:var(--tint)}
 .count{position:absolute;top:-2px;right:2px;min-width:18px;height:18px;border-radius:9px;background:var(--warn);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.count.calm{background:var(--grey-bg);color:var(--ink2)}
 .fab{position:fixed;right:max(16px,calc(50vw - 364px));bottom:calc(84px + env(safe-area-inset-bottom));z-index:7;width:56px;height:56px;border-radius:16px;border:0;background:var(--accent);color:#fff;display:grid;place-items:center;box-shadow:0 6px 16px #1c23202e}
 dialog{border:0;border-radius:18px;padding:0;width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 20px);color:inherit;background:#fff}
 dialog::backdrop{background:#1c232073}
@@ -140,6 +141,9 @@ dialog h2{font-size:20px;font-weight:700}
 .mini.red{color:var(--red)}
 .mini:disabled{opacity:.25}
 .add-row{display:flex;gap:8px}
+.push-topics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;padding-left:30px}
+.push-topics .check{font-size:14px;font-weight:400;min-height:36px}
+.push-topics input:disabled+*{opacity:.5}
 .add-row input{flex:1;min-width:0}
 @media (max-width:899px){dialog{margin:calc(8px + env(safe-area-inset-top)) auto auto}}
 </style>
@@ -397,6 +401,17 @@ dialog h2{font-size:20px;font-weight:700}
    </div>
   </div>
   <p class="hint" id="fileInfo"></p>
+  <div class="field" id="pushBox" hidden>Phone notifications
+   <span class="hint">Get a notification on this phone when someone else adds or changes something. Your own changes and personal notes never send one.</span>
+   <label class="check"><input type="checkbox" id="pushOn">Notify this phone</label>
+   <div class="push-topics" id="pushTopics" role="group" aria-label="Notify me about">
+    <label class="check"><input type="checkbox" value="notes">Notes</label>
+    <label class="check"><input type="checkbox" value="works">Works</label>
+    <label class="check"><input type="checkbox" value="routines">Routines</label>
+    <label class="check"><input type="checkbox" value="schedules">Schedules</label>
+   </div>
+   <p class="hint" id="pushState" role="status"></p>
+  </div>
   <div class="field" id="listsBox" hidden>Dropdown lists
    <span class="hint">Add, rename, remove or reorder the choices. Changes reach every phone.</span>
    <div class="list-buttons" id="listButtons"></div>

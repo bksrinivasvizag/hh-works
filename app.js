@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -924,7 +924,7 @@ function chips(container, options, selected, choose) {
     'aria-pressed': String(option === selected), onclick: () => choose(option)}, option)));
 }
 const ui = {view: localStorage.getItem(VIEW_KEY) || 'notes', noteMode: localStorage.getItem(NOTE_MODE_KEY) === 'mine' ? 'mine' : 'shared', noteFilter: 'All', workList: 'pending', workFilter: 'All',
-  routineFilter: 'All', showEarlier: false, freshNotes: new Set()};
+  routineFilter: 'All', showEarlier: false, freshNotes: new Set(), fresh: {works: new Map(), routines: new Map(), schedules: new Map()}};
 const listOf = name => book?.lists[name] ?? LISTS.find(([title]) => title === name)?.[1] ?? [];
 const matches = (record, query, fields) => !query || fields.some(field => String(record[field] ?? '').toLowerCase().includes(query));
 
@@ -940,6 +940,40 @@ function markNotesSeen() {
   if (!book) return;
   localStorage.setItem(SEEN_KEY, JSON.stringify(book.data.Notes.map(note => note.key)));
 }
+
+// What others did in Works, Routines and Schedules since this phone last showed that tab,
+// read from the History sheet (each row there has the change's ID and who made it).
+const ACTIVITY_KEY = 'hhnw-seen-activity';
+const ACTIVITY_SHEETS = {works: ['Works', 'Completed'], routines: ['Routines'], schedules: ['Schedules']};
+function seenActivity() {
+  try { return JSON.parse(localStorage.getItem(ACTIVITY_KEY) || 'null'); } catch { return null; }
+}
+const activityRows = tab => (book?.data.History || []).filter(row => ACTIVITY_SHEETS[tab].includes(row.sheet) && row.change);
+// Item ID -> {label: 'Added', 'Updated', 'Completed' or 'Done', who}, for items that are still there.
+function activity(tab) {
+  const seen = seenActivity();
+  const found = new Map();
+  if (!book || !seen) return found;
+  const done = new Set(seen[tab] || []), me = myName();
+  for (const row of activityRows(tab)) {
+    if (done.has(row.change) || (me && same(row.who, me)) || !row.id || /^Deleted/.test(row.action)) continue;
+    const label = /^Added/.test(row.action) ? 'Added' : row.action === 'Completed' ? 'Completed' : row.action === 'Marked done' ? 'Done' : 'Updated';
+    if (found.get(row.id)?.label !== 'Added') found.set(row.id, {label, who: row.who});
+  }
+  const ids = new Set(ACTIVITY_SHEETS[tab].flatMap(sheet => book.data[sheet].map(record => record.id)));
+  for (const id of [...found.keys()]) if (!ids.has(id)) found.delete(id);
+  return found;
+}
+function markActivitySeen(tab) {
+  if (!book) return;
+  const seen = seenActivity() || {};
+  for (const name of tab ? [tab] : Object.keys(ACTIVITY_SHEETS)) seen[name] = activityRows(name).map(row => row.change);
+  localStorage.setItem(ACTIVITY_KEY, JSON.stringify(seen));
+}
+const freshTag = (tab, id) => {
+  const fresh = ui.fresh[tab]?.get(id);
+  return fresh ? h('span', {class: 'new'}, fresh.label + (fresh.who ? ' by ' + fresh.who : '')) : null;
+};
 
 function renderNotes() {
   const mine = ui.noteMode === 'mine';
@@ -1051,7 +1085,7 @@ function workCard(work) {
   const today = todayIso();
   const overdue = isIso(work.due) && work.due < today;
   return card(() => openWork(work),
-    h('div', {class: 'row'}, h('span', {class: 'id'}, work.id),
+    h('div', {class: 'row'}, h('span', {class: 'id'}, work.id), freshTag('works', work.id),
       work.priority === 'Urgent' ? h('span', {class: 'tag solid'}, 'Urgent') : work.priority === 'Later' ? tag('Later', 6) : null,
       work.status ? h('span', {class: 'end'}, tag(work.status)) : null),
     titleButton(work.description || '(No description)'),
@@ -1102,7 +1136,7 @@ function renderWorks() {
     return [h('h2', {class: 'month-head'}, key === 'other' ? 'Date not given' : monthName(key),
       h('span', {}, works.length + ' completed' + (total ? ' · spent ' + money(total) : ''))),
     h('div', {class: 'list'}, works.map(work => h('article', {class: 'card'},
-      h('div', {class: 'row'}, h('span', {class: 'id'}, work.id), h('span', {class: 'end'}, tag('Completed ' + showDate(work.completedOn), 5))),
+      h('div', {class: 'row'}, h('span', {class: 'id'}, work.id), freshTag('works', work.id), h('span', {class: 'end'}, tag('Completed ' + showDate(work.completedOn), 5))),
       h('h3', {class: 'title-btn'}, work.description || '(No description)'),
       h('p', {class: 'meta'}, [work.type, work.location, work.doneBy ? 'Done by ' + work.doneBy : '', money(work.actualCost)].filter(Boolean).join(' · ')),
       work.finalRemark ? h('p', {class: 'upd'}, work.finalRemark) : null,
@@ -1151,7 +1185,7 @@ function renderRoutines() {
   const routineCard = routine => {
     const state = routineState(routine, today);
     return card(() => openRoutine(routine),
-      h('div', {class: 'row'}, routine.type ? tag(routine.type) : null,
+      h('div', {class: 'row'}, routine.type ? tag(routine.type) : null, freshTag('routines', routine.id),
         h('span', {class: 'due end' + (state === 'overdue' ? ' red' : '')}, state === 'paused' ? 'Paused' : dueText(routine, today))),
       titleButton(routine.task || '(No task)'),
       h('p', {class: 'meta'}, icon('repeat', 14), [routine.repeats, routine.assignedTo].filter(Boolean).join(' · ') || 'Repeats not set'),
@@ -1201,7 +1235,7 @@ function renderSchedules() {
     const element = card(() => openSchedule(entry),
       h('div', {class: 'dateblock', 'aria-hidden': 'true'}, h('b', {}, date.getUTCDate()), h('span', {}, DAYS[date.getUTCDay()])),
       h('div', {class: 'grow'},
-        h('div', {class: 'row'}, entry.type ? tag(entry.type) : null,
+        h('div', {class: 'row'}, entry.type ? tag(entry.type) : null, freshTag('schedules', entry.id),
           entry.status === 'To be confirmed' ? tag('To be confirmed', 0) : entry.status === 'Cancelled' ? tag('Cancelled', 6) : null,
           past ? tag('Past', 6) : null, countdown ? h('span', {class: 'due end'}, countdown) : null),
         titleButton(entry.title || '(No title)'),
@@ -1222,14 +1256,17 @@ function renderSchedules() {
   $('scheduleList').replaceChildren(...(content.length ? content : [h('p', {class: 'empty'}, 'No programs or events yet. Tap + to add one.')]));
 }
 
+// Orange: new or changed by others since you last looked. Grey: works pending, routines due.
 function renderBadges() {
-  const counts = {notes: unseenNotes().length, works: book ? book.data.Works.length : 0, routines: routinesDue(), schedules: 0};
+  const fresh = {notes: unseenNotes().length, works: activity('works').size, routines: activity('routines').size, schedules: activity('schedules').size};
+  const other = {works: book ? book.data.Works.length : 0, routines: routinesDue()};
   for (const button of document.querySelectorAll('[data-tab]')) {
     const tab = button.dataset.tab;
     button.setAttribute('aria-current', tab === ui.view ? 'page' : 'false');
     const pill = button.querySelector('.pill');
     pill.querySelector('.count')?.remove();
-    if (counts[tab]) pill.append(h('span', {class: 'count', 'aria-label': counts[tab] + (tab === 'notes' ? ' new' : tab === 'routines' ? ' due' : ' pending')}, counts[tab]));
+    if (fresh[tab]) pill.append(h('span', {class: 'count', 'aria-label': fresh[tab] + (tab === 'notes' ? ' new' : ' new or changed')}, fresh[tab]));
+    else if (other[tab]) pill.append(h('span', {class: 'count calm', 'aria-label': other[tab] + (tab === 'routines' ? ' due' : ' pending')}, other[tab]));
   }
 }
 function render() {
@@ -1242,6 +1279,7 @@ function render() {
   for (const view of document.querySelectorAll('.view')) view.hidden = !ready || view.id !== 'view-' + ui.view;
   if (!ready) return;
   if (localStorage.getItem(SEEN_KEY) === null) markNotesSeen();
+  if (seenActivity() === null) markActivitySeen();
   ({notes: renderNotes, works: renderWorks, routines: renderRoutines, schedules: renderSchedules})[ui.view]();
   $('fab').setAttribute('aria-label', {notes: ui.noteMode === 'mine' ? 'Add a personal note' : 'Add a note', works: 'Add a work', routines: 'Add a routine', schedules: 'Add a schedule'}[ui.view]);
   $('fab').title = $('fab').getAttribute('aria-label');
@@ -1251,15 +1289,25 @@ function render() {
   $('people').replaceChildren(...[...people].sort().map(name => h('option', {value: name})));
 }
 let seenTimer = 0;
+// What is new stays marked on the cards while the tab is open; the tab's count clears after a few seconds.
+function markFresh(view) {
+  if (view === 'notes') ui.freshNotes = new Set(unseenNotes().map(note => note.key));
+  else ui.fresh[view] = activity(view);
+  clearTimeout(seenTimer);
+  seenTimer = setTimeout(() => {
+    if (ui.view !== view) return;
+    if (view === 'notes') markNotesSeen(); else markActivitySeen(view);
+    renderBadges();
+  }, 4000);
+}
 function showView(view) {
-  if (ui.view === 'notes' && view !== 'notes') { markNotesSeen(); ui.freshNotes = new Set(); }
+  if (ui.view !== view) {
+    if (ui.view === 'notes') { markNotesSeen(); ui.freshNotes = new Set(); }
+    else if (ACTIVITY_SHEETS[ui.view]) { markActivitySeen(ui.view); ui.fresh[ui.view] = new Map(); }
+  }
   ui.view = view;
   localStorage.setItem(VIEW_KEY, view);
-  if (view === 'notes') {
-    ui.freshNotes = new Set(unseenNotes().map(note => note.key));
-    clearTimeout(seenTimer);
-    seenTimer = setTimeout(() => { if (ui.view === 'notes') { markNotesSeen(); renderBadges(); } }, 4000);
-  }
+  markFresh(view);
   render();
   scrollTo({top: 0});
 }
@@ -1658,6 +1706,7 @@ function openSettings(askName = false) {
   $('settingsClose').hidden = askName && !myName();
   showAccount();
   $('appVersion').textContent = 'App version ' + APP_VERSION + '.';
+  showPush();
   $('settingsError').textContent = '';
   renderListButtons();
   if (!$('settingsDialog').open) $('settingsDialog').showModal();
@@ -1675,6 +1724,127 @@ function showAccount() {
   $('openExcel').hidden = !base?.webUrl;
   if (base?.webUrl && /^https:\/\//.test(base.webUrl)) $('openExcel').href = base.webUrl;
 }
+// ---------------------------------------------------------------------------
+// Phone notifications. Each phone that turns them on registers with the relay (worker/relay.js).
+// After this phone saves changes to OneDrive, it sends a short description of them to the relay,
+// which passes it on to the other registered phones. Personal notes and list edits send nothing.
+// ---------------------------------------------------------------------------
+const PUSH_KEY = 'hhnw-push', PUSH_TOPICS = ['notes', 'works', 'routines', 'schedules'];
+const pushConfigured = () => Boolean(CONFIG.PUSH_URL && CONFIG.VAPID_PUBLIC_KEY);
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function pushSettings() {
+  try { return JSON.parse(localStorage.getItem(PUSH_KEY) || 'null'); } catch { return null; }
+}
+async function relay(path, body) {
+  const response = await fetch(CONFIG.PUSH_URL.replace(/\/$/, '') + path, {method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + await accessToken()}, body: JSON.stringify(body)});
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || 'The notification service answered ' + response.status + '.');
+  return answer;
+}
+async function pushRegistration() {
+  const registration = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(resolve, 8000))]);
+  if (!registration) throw new Error('This browser cannot get notifications for the app. Install the app on the home screen, open it from there, and try again.');
+  return registration;
+}
+async function pushSubscribe(topics, ask = true) {
+  if (Notification.permission !== 'granted' && (!ask || await Notification.requestPermission() !== 'granted')) {
+    throw new Error('Notifications are not allowed for this app. Allow them in the phone’s settings for this app or browser, then try again.');
+  }
+  const registration = await pushRegistration();
+  let subscription = await registration.pushManager.getSubscription();
+  const key = subscription?.options?.applicationServerKey;
+  if (subscription && key && b64(new Uint8Array(key)) !== CONFIG.VAPID_PUBLIC_KEY) { await subscription.unsubscribe(); subscription = null; }
+  subscription ||= await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: unb64(CONFIG.VAPID_PUBLIC_KEY)});
+  await relay('/subscribe', {subscription: subscription.toJSON(), topics, name: myName()});
+  localStorage.setItem(PUSH_KEY, JSON.stringify({topics, endpoint: subscription.endpoint, at: Date.now()}));
+}
+async function pushUnsubscribe() {
+  const settings = pushSettings();
+  localStorage.removeItem(PUSH_KEY);
+  const registration = await Promise.race([navigator.serviceWorker.ready, new Promise(resolve => setTimeout(resolve, 3000))]);
+  const subscription = await registration?.pushManager.getSubscription();
+  const endpoint = subscription?.endpoint || settings?.endpoint;
+  if (endpoint) await relay('/unsubscribe', {endpoint}).catch(() => {});
+  await subscription?.unsubscribe().catch(() => {});
+}
+// The relay may forget a phone (or the phone may get a new address): register again every few days.
+async function refreshPush() {
+  const settings = pushSettings();
+  if (!settings || !pushConfigured() || !pushSupported() || Date.now() - (settings.at || 0) < 3 * 86400000) return;
+  try { await pushSubscribe(settings.topics, false); } catch {}
+}
+function showPush() {
+  $('pushBox').hidden = !pushConfigured();
+  if (!pushConfigured()) return;
+  const settings = pushSettings();
+  const usable = pushSupported() && !needsSignIn;
+  $('pushOn').checked = Boolean(settings);
+  $('pushOn').disabled = !usable;
+  const topics = settings?.topics || PUSH_TOPICS;
+  for (const input of $('pushTopics').querySelectorAll('input')) { input.checked = topics.includes(input.value); input.disabled = !settings || !usable; }
+  $('pushState').textContent = !pushSupported() ? 'This browser cannot get notifications for the app. On iPhone, add the app to the Home Screen first and open it from there.' :
+    needsSignIn ? 'Sign in first.' : Notification.permission === 'denied' ? 'Notifications are blocked for this app in the phone’s settings.' :
+    settings ? 'On for this phone.' : 'Off for this phone.';
+}
+async function changePush(task, busyText) {
+  for (const input of $('pushBox').querySelectorAll('input')) input.disabled = true;
+  $('pushState').textContent = busyText;
+  try { await task(); showPush(); }
+  catch (error) { showPush(); $('pushState').textContent = error.message; }
+}
+$('pushOn').onchange = () => changePush(() => $('pushOn').checked ? pushSubscribe(pushSettings()?.topics || PUSH_TOPICS) : pushUnsubscribe(),
+  $('pushOn').checked ? 'Turning on…' : 'Turning off…');
+$('pushTopics').onchange = () => {
+  const topics = [...$('pushTopics').querySelectorAll('input:checked')].map(input => input.value);
+  if (!topics.length) { showPush(); $('pushState').textContent = 'Keep at least one ticked, or turn notifications off.'; return; }
+  changePush(() => pushSubscribe(topics), 'Saving…');
+};
+// What a saved change says in the other phones' notifications.
+const PUSH_TOPIC_OF = {Notes: 'notes', Works: 'works', Completed: 'works', Routines: 'routines', Schedules: 'schedules'};
+const PUSH_NOUN = {Notes: 'a note', Works: 'a work', Completed: 'a completed work', Routines: 'a routine', Schedules: 'a schedule entry'};
+function pushMessage(change) {
+  const who = change.by || 'Someone';
+  const topic = PUSH_TOPIC_OF[change.sheet] || ({update: 'works', complete: 'works', reopen: 'works', routineDone: 'routines'})[change.type];
+  if (!topic || !book) return null;
+  const find = sheet => book.data[sheet].find(record => record.key === change.key);
+  const when = iso => isIso(iso) ? showDate(iso) : '';
+  const quoted = String(change.label || '').match(/“(.*)”/)?.[1] || '';
+  const tag = topic + '-' + (change.key || change.record?.key || '');
+  const message = (title, body) => ({topic, title, body: body || '', tag});
+  if (change.type === 'add') {
+    const r = change.record;
+    if (change.sheet === 'Notes') return message(who + ' added a note', r.title || r.details);
+    if (change.sheet === 'Works') return message(who + ' added a work', [r.description, r.location, r.due ? 'due ' + when(r.due) : ''].filter(Boolean).join(' · '));
+    if (change.sheet === 'Routines') return message(who + ' added a routine', [r.task, r.nextDue ? 'due ' + when(r.nextDue) : ''].filter(Boolean).join(' · '));
+    if (change.sheet === 'Schedules') return message(who + ' added to Schedules', [r.title, when(r.start), r.time ? showTime(r.time) : ''].filter(Boolean).join(' · '));
+    return null;
+  }
+  if (change.type === 'edit') {
+    const fields = Object.keys(change.set || {}).map(field => FIELD_NAMES[change.sheet + '.' + field] || field);
+    if (!fields.length) return null;
+    return message(who + ' changed ' + PUSH_NOUN[change.sheet], (summary(find(change.sheet) || {}) || quoted) + ' (' + fields.join(', ') + ')');
+  }
+  if (change.type === 'delete') return message(who + ' deleted ' + PUSH_NOUN[change.sheet], quoted);
+  if (change.type === 'update') {
+    const work = find('Works');
+    return message(who + ' added a work update', (work?.description ? work.description + ': ' : '') + String(change.line || '').replace(/^.*?\):\s*/, ''));
+  }
+  if (change.type === 'complete') return message(who + ' completed a work', find('Completed')?.description || quoted);
+  if (change.type === 'reopen') return message(who + ' reopened a work', find('Works')?.description || quoted);
+  if (change.type === 'routineDone') {
+    const routine = find('Routines');
+    return message(who + (routine?.type === 'Bill' ? ' marked a bill paid' : ' marked a routine done'), [routine?.task || quoted, money(change.amount)].filter(Boolean).join(' · '));
+  }
+  return null;
+}
+async function notifyOthers(changes) {
+  if (!pushConfigured()) return;
+  const messages = changes.map(change => { try { return pushMessage(change); } catch { return null; } }).filter(Boolean);
+  if (!messages.length) return;
+  try { await relay('/notify', {from: pushSettings()?.endpoint || '', messages}); } catch {}
+}
+
 $('settingsForm').addEventListener('submit', event => {
   event.preventDefault();
   const name = textValue($('setName'));
@@ -2026,7 +2196,9 @@ async function sync() {
       if (!response.ok) throw await graphError(response);
       const result = await response.json();
       base = {...base, eTag: result.eTag, cTag: result.cTag, webUrl: result.webUrl || base.webUrl, bytes: toBuffer(bytes)};
+      const uploaded = pending.slice(0, count);
       pending = pending.slice(count);
+      notifyOthers(uploaded);
       saved = true;
       await store('readwrite', 'base', base);
       await savePending();
@@ -2036,6 +2208,7 @@ async function sync() {
     }
     syncProblem = '';
     lastSyncedAt = Date.now();
+    refreshPush();
     const time = new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
     if (skipped.length) warn('Not applied, because of a change on another device: ' + skipped.join('; ') + '.');
     if (created) status('Created ' + CONFIG.FILE_PATH + ' in OneDrive.' + backupWarning);
@@ -2106,6 +2279,7 @@ $('signOut').onclick = async () => {
   localStorage.removeItem(ACCOUNT_KEY);
   needsSignIn = true;
   lockNotes();
+  if (pushSettings()) await pushUnsubscribe().catch(() => {});
   if (!count) {
     // Nothing is waiting, so remove the copy of the file from this device too.
     await store('readwrite', 'base', undefined).catch(() => {});
@@ -2127,7 +2301,18 @@ setInterval(() => {
   if (pending.length || Date.now() - lastSync > 55000) sync();
 }, 20000);
 async function start() {
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', event => {
+      if (event.data?.type === 'push') scheduleSync(0);
+      if (event.data?.type === 'open' && book && ['notes', 'works', 'routines', 'schedules'].includes(event.data.view)) showView(event.data.view);
+    });
+  }
+  const askedView = new URLSearchParams(location.search).get('view');
+  if (askedView) {
+    ui.view = askedView;
+    history.replaceState(null, '', location.pathname);
+  }
   if (!['notes', 'works', 'routines', 'schedules'].includes(ui.view)) ui.view = 'notes';
   let signInMessage = '';
   if (CONFIG.CLIENT_ID) {
@@ -2153,7 +2338,7 @@ async function start() {
     status('');
     $('welcomeText').textContent = 'This app is not connected to Microsoft yet. Add the Application (client) ID to config.js; see SETUP.md.';
   } else status(needsSignIn ? '' : 'Connecting to OneDrive…');
-  if (ui.view === 'notes') ui.freshNotes = new Set(unseenNotes().map(note => note.key));
+  markFresh(ui.view);
   render();
   if (signInMessage) status(signInMessage);
   showSyncState();

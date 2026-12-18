@@ -1,7 +1,8 @@
 // Keeps the app's own files on the device so it opens without internet.
 // Always tries the network first, so a new version is picked up when online.
 // Notes and works are not handled here; the app keeps them in IndexedDB.
-const CACHE = 'hh-notes-works-v4';
+// Also shows phone notifications sent by the notification relay (worker/relay.js).
+const CACHE = 'hh-notes-works-v5';
 const FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
@@ -33,5 +34,32 @@ self.addEventListener('fetch', event => {
     } catch {
       return (await cache.match(key)) || Response.error();
     }
+  })());
+});
+
+// A notification from the relay: show it, and tell an open app to fetch the change.
+self.addEventListener('push', event => {
+  let message = {};
+  try { message = event.data ? event.data.json() : {}; } catch {}
+  event.waitUntil((async () => {
+    await self.registration.showNotification(message.title || 'HH Notes & Works', {
+      body: message.body || 'Something new was added.', tag: message.tag || undefined, renotify: Boolean(message.tag),
+      icon: new URL('icons/icon-192.png', self.registration.scope).href, data: {view: message.view || ''}});
+    for (const client of await self.clients.matchAll({type: 'window', includeUncontrolled: true})) client.postMessage({type: 'push'});
+  })());
+});
+
+// Tapping it opens the app on the tab it is about.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const view = event.notification.data?.view || '';
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    const open = windows.find(client => client.url.startsWith(self.registration.scope));
+    if (open) {
+      open.postMessage({type: 'open', view});
+      return open.focus();
+    }
+    return self.clients.openWindow(new URL(view ? './?view=' + view : './', self.registration.scope).href);
   })());
 });

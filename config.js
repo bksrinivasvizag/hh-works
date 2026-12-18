@@ -12,6 +12,11 @@ window.CONFIG = {
   // Set to '' to turn daily backups off.
   BACKUP_FOLDER: 'Backups',
 
+  // Phone notifications: the address of the notification relay and its public key (SETUP.md, step 6).
+  // Leave both '' to hide notifications.
+  PUSH_URL: 'https://hh-notes-works-relay.harmony-house-vizag.workers.dev',
+  VAPID_PUBLIC_KEY: 'BA_Z4Rms4qUY6JtXQs6TcWJwj6MrkzbFXpTbyS0hNQjBexwqbHOg-NZFxdasTOyZJ4A3-uxC0lAnd7S6OAkwx5M',
+
   // Microsoft endpoints for personal accounts (Microsoft 365 Family). Leave as they are.
   AUTHORITY: 'https://login.microsoftonline.com/consumers/oauth2/v2.0',
   GRAPH: 'https://graph.microsoft.com/v1.0',
