@@ -2,7 +2,7 @@
 // Always tries the network first, so a new version is picked up when online.
 // Notes and works are not handled here; the app keeps them in IndexedDB.
 // Also shows phone notifications sent by the notification relay (worker/relay.js).
-const CACHE = 'hh-notes-works-v8';
+const CACHE = 'hh-notes-works-v9';
 const FILES = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 

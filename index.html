@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>HH Notes &amp; Works</title>
-<script src="config.js?v=1.5.1"></script>
+<script src="config.js?v=1.5.2"></script>
 <style>
 :root{--ground:#F6F4EF;--line:#E4E0D6;--line2:#DDD8CC;--ink:#1C2320;--ink2:#4A524E;--muted:#5F6762;
   --accent:#1F6F68;--accent-d:#174F4A;--tint:#E3EFEC;--warn:#B54708;--red:#B42318;--green:#1E6B3A;--green-bg:#E2F1E6;
@@ -109,7 +109,10 @@ main{max-width:760px;margin:0 auto;padding:4px 16px calc(150px + env(safe-area-i
   .panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
   .pane:not(.active){display:block}
   .pane-head{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
-  .pane-head h2{font-size:17px;font-weight:700;margin-right:auto;display:flex;align-items:center;gap:6px}
+  .pane-head h2{font-size:17px;font-weight:700;display:flex;align-items:center;gap:6px}
+  .pane-head .pane-add{margin-left:auto}
+  .pane-note{font-size:13px;color:var(--muted)}
+  .mine-bar{display:none!important}
   .alert{max-width:1248px}
 }
 @media (max-width:759px){.mine-mode #shareSchedules{display:none}}
@@ -196,8 +199,8 @@ dialog h2{font-size:20px;font-weight:700}
     </div>
    </div>
    <div class="pane" data-pane="mine">
-    <div class="pane-head"><h2>My notes</h2><button type="button" class="btn small out pane-add">Add</button></div>
-    <div class="mine-bar" hidden><span>Only you can see these notes. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-head"><h2>My notes</h2><span class="pane-note" hidden>Only you can see these. Open on this device until midnight.</span><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these notes. Open on this device until midnight.</span></div>
     <div class="pane-body"></div>
    </div>
   </div>
@@ -222,8 +225,8 @@ dialog h2{font-size:20px;font-weight:700}
     </div>
    </div>
    <div class="pane" data-pane="mine">
-    <div class="pane-head"><h2>My works</h2><button type="button" class="btn small out pane-add">Add</button></div>
-    <div class="mine-bar" hidden><span>Only you can see these works. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-head"><h2>My works</h2><span class="pane-note" hidden>Only you can see these. Open on this device until midnight.</span><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these works. Open on this device until midnight.</span></div>
     <div class="pane-body"></div>
    </div>
   </div>
@@ -244,8 +247,8 @@ dialog h2{font-size:20px;font-weight:700}
     </div>
    </div>
    <div class="pane" data-pane="mine">
-    <div class="pane-head"><h2>My routines</h2><button type="button" class="btn small out pane-add">Add</button></div>
-    <div class="mine-bar" hidden><span>Only you can see these routines. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-head"><h2>My routines</h2><span class="pane-note" hidden>Only you can see these. Open on this device until midnight.</span><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these routines. Open on this device until midnight.</span></div>
     <div class="pane-body"></div>
    </div>
   </div>
@@ -267,8 +270,8 @@ dialog h2{font-size:20px;font-weight:700}
     </div>
    </div>
    <div class="pane" data-pane="mine">
-    <div class="pane-head"><h2>My schedules</h2><button type="button" class="btn small out pane-add">Add</button></div>
-    <div class="mine-bar" hidden><span>Only you can see these schedules. Open on this device until midnight.</span><button type="button" class="btn small lock-now">Lock</button></div>
+    <div class="pane-head"><h2>My schedules</h2><span class="pane-note" hidden>Only you can see these. Open on this device until midnight.</span><button type="button" class="btn small out pane-add">Add</button></div>
+    <div class="mine-bar" hidden><span>Only you can see these schedules. Open on this device until midnight.</span></div>
     <div class="pane-body"></div>
    </div>
   </div>
@@ -327,6 +330,10 @@ dialog h2{font-size:20px;font-weight:700}
   <p class="hint">Only you can read this note. It is saved locked with your password.</p>
   <label class="field">Title<input id="mTitle" maxlength="200" autocomplete="off"></label>
   <label class="field">Details<textarea id="mDetails" maxlength="10000" rows="6"></textarea></label>
+  <div class="two">
+   <label class="field">Category<select id="mCategory"></select></label>
+   <label class="field">Hide after<input id="mExpires" type="date"></label>
+  </div>
   <label class="check"><input type="checkbox" id="mPinned">Pin to the top</label>
   <p class="error" id="mineError" role="alert"></p>
   <div class="actions">
@@ -553,6 +560,6 @@ dialog h2{font-size:20px;font-weight:700}
   window.addEventListener('load', function () { setTimeout(rescue, 8000); });
 })();
 </script>
-<script src="app.js?v=1.5.1"></script>
+<script src="app.js?v=1.5.2"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -1036,6 +1036,7 @@ function showMode(tab) {
   for (const pane of view.querySelectorAll('.pane')) pane.classList.toggle('active', (pane.dataset.pane === 'mine') === mine);
   view.classList.toggle('mine-mode', mine);
   minePane.querySelector('.mine-bar').hidden = !vault;
+  minePane.querySelector('.pane-note').hidden = !vault;
   minePane.querySelector('.pane-body').hidden = !vault;
   minePane.querySelector('.pane-add').hidden = !vault;
   const form = $('lockForm');
@@ -1157,24 +1158,35 @@ function prepareLock(startNew) {
   $('lockError').textContent = '';
   $('lockRepeat').value = '';
 }
+// A personal note: t title, d details, p pinned, g category, x hide after (YYYY-MM-DD), c/u created/changed.
 function renderMyNotes(pane) {
-  part(pane, 'chips').hidden = true;
+  const st = paneState('notes', 'mine'), today = todayIso();
   const query = part(pane, 'search').value.trim().toLowerCase();
   const notes = myItems('note').map(({row, item}) => ({row, note: item}));
-  const shown = notes.filter(({note}) => note.broken || !query || [note.t, note.d].some(text => String(text || '').toLowerCase().includes(query)))
+  const hidden = note => isIso(note.x) && note.x < today;
+  const categories = [...new Set([...listOf('Note categories'), ...notes.map(({note}) => note.g).filter(Boolean)])];
+  const options = ['All', ...categories, 'Hidden'];
+  if (!options.includes(st.filter)) st.filter = 'All';
+  part(pane, 'chips').hidden = false;
+  chips(part(pane, 'chips'), options, st.filter, option => { st.filter = option; renderNotes(); });
+  const shown = notes.filter(({note}) => note.broken || ((st.filter === 'Hidden' ? hidden(note) : !hidden(note) && (st.filter === 'All' || note.g === st.filter)) &&
+    (!query || [note.t, note.d, note.g].some(text => String(text || '').toLowerCase().includes(query)))))
     .sort((a, b) => Boolean(b.note.p) - Boolean(a.note.p) || String(b.note.u || '').localeCompare(String(a.note.u || '')));
   const list = part(pane, 'list');
   if (!shown.length) {
-    list.replaceChildren(query ? h('p', {class: 'empty'}, 'None of your notes match your search.') : emptyMine('No personal notes yet. ' + tapPlus() + ' to write one. Only you can read them.'));
+    const why = query ? 'None of your notes match your search.' : st.filter === 'Hidden' ? 'Notes past their “Hide after” date show here.' :
+      !notes.length ? '' : st.filter === 'All' ? 'Your notes are past their “Hide after” date. Tap Hidden to see them.' : 'None of your notes are in this category.';
+    list.replaceChildren(why ? h('p', {class: 'empty'}, why) : emptyMine('No personal notes yet. ' + tapPlus() + ' to write one. Only you can read them.'));
     return;
   }
   const mineCard = ({row, note}) => note.broken
     ? h('article', {class: 'card'}, h('p', {class: 'body'}, 'This note cannot be opened. It was changed outside the app.'))
     : card(() => openMine(row, note),
-      note.p ? h('div', {class: 'row'}, h('span', {class: 'end'}, icon('pin', 18, 'Pinned'))) : null,
+      note.g || note.p ? h('div', {class: 'row'}, note.g ? tag(note.g) : null, note.p ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null) : null,
       titleButton(note.t || '(No title)'),
       note.d ? h('p', {class: 'body'}, note.d) : null,
-      note.u ? h('p', {class: 'meta'}, 'Changed ' + showDate(localDay(note.u))) : null);
+      h('p', {class: 'meta'}, [note.u ? 'Changed ' + showDate(localDay(note.u)) : '', hidden(note) ? 'hidden after ' + showDate(note.x) :
+        isIso(note.x) ? 'hides after ' + showDate(note.x) : ''].filter(Boolean).join(' · ')));
   const pinned = shown.filter(item => item.note.p), rest = shown.filter(item => !item.note.p);
   list.replaceChildren(...[
     pinned.length ? h('h2', {class: 'sec'}, 'Pinned') : null,
@@ -1529,6 +1541,12 @@ function openMine(row = null, note = null) {
   $('mTitle').value = note?.t ?? '';
   $('mDetails').value = note?.d ?? '';
   $('mPinned').checked = Boolean(note?.p);
+  // Personal notes may have no category (notes made before categories were added have none).
+  const filter = paneState('notes', 'mine').filter;
+  fillSelect($('mCategory'), listOf('Note categories'), note ? note.g : !['All', 'Hidden'].includes(filter) ? filter : '');
+  $('mCategory').prepend(h('option', {value: ''}, 'No category'));
+  $('mCategory').value = note ? note.g || '' : !['All', 'Hidden'].includes(filter) ? filter : '';
+  $('mExpires').value = isIso(note?.x) ? note.x : '';
   $('mineDelete').hidden = !row;
   openDialog($('mineDialog'));
 }
@@ -1536,10 +1554,12 @@ $('mineForm').addEventListener('submit', async event => {
   event.preventDefault();
   const error = $('mineError');
   const title = textValue($('mTitle')), details = $('mDetails').value.trim(), pinned = $('mPinned').checked;
+  const category = $('mCategory').value, hideAfter = $('mExpires').value;
   if (!title && !details) { error.textContent = 'Write a title or some details.'; return; }
   const old = editingMine;
-  if (old && old.note.t === title && old.note.d === details && Boolean(old.note.p) === pinned) { $('mineDialog').close(); return; }
-  const saved = await saveMine('note', old && {row: old.row, item: old.note}, {t: title, d: details, p: pinned});
+  if (old && old.note.t === title && old.note.d === details && Boolean(old.note.p) === pinned &&
+    (old.note.g || '') === category && (old.note.x || '') === hideAfter) { $('mineDialog').close(); return; }
+  const saved = await saveMine('note', old && {row: old.row, item: old.note}, {t: title, d: details, p: pinned, g: category, x: hideAfter});
   if (typeof saved === 'string') error.textContent = saved;
   else if (saved) $('mineDialog').close();
 });
@@ -1577,7 +1597,6 @@ $('lockForm').addEventListener('submit', async event => {
   }
 });
 $('lockStartNew').onclick = () => { prepareLock(true); $('lockRepeat').focus(); };
-for (const button of document.querySelectorAll('.lock-now')) button.onclick = () => lockNotes();
 // Personal items lock themselves at midnight.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lockIfLate(); });
 setInterval(lockIfLate, 60000);
