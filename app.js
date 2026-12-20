@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.5.2';
+const APP_VERSION = '1.5.3';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -992,7 +992,7 @@ function card(open, ...content) {
   });
   return element;
 }
-const titleButton = text => h('button', {type: 'button', class: 'title-btn'}, text);
+const titleButton = (text, ...more) => h('button', {type: 'button', class: 'title-btn'}, text, ...more);
 function chips(container, options, selected, choose) {
   container.replaceChildren(...options.map(option => h('button', {type: 'button', class: 'chip',
     'aria-pressed': String(option === selected), onclick: () => choose(option)}, option)));
@@ -1128,9 +1128,9 @@ function drawNotes(pane, st) {
   const noteCard = note => card(() => openNote(note),
     h('div', {class: 'row'}, note.category ? tag(note.category) : null, ui.freshNotes.has(note.key) ? h('span', {class: 'new'}, 'New') : null,
       note.pinned === 'Yes' ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null),
-    titleButton(note.title || '(No title)'),
+    titleButton(note.title || '(No title)', note.by ? h('span', {class: 'by'}, ' (' + note.by + ')') : null),
     note.details ? h('p', {class: 'body'}, note.details) : null,
-    h('p', {class: 'meta'}, [note.by ? 'By ' + note.by : '', showDate(note.date), hidden(note) ? 'hidden after ' + showDate(note.expires) : '']
+    h('p', {class: 'meta'}, [showDate(note.date), hidden(note) ? 'hidden after ' + showDate(note.expires) : '']
       .filter(Boolean).join(' · ')));
   const pinned = notes.filter(note => note.pinned === 'Yes');
   const rest = notes.filter(note => note.pinned !== 'Yes');
