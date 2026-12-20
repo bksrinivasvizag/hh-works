@@ -11,7 +11,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>HH Notes &amp; Works</title>
-<script src="config.js?v=1.5.3"></script>
+<script src="config.js?v=1.5.4"></script>
 <style>
 :root{--ground:#F6F4EF;--line:#E4E0D6;--line2:#DDD8CC;--ink:#1C2320;--ink2:#4A524E;--muted:#5F6762;
   --accent:#1F6F68;--accent-d:#174F4A;--tint:#E3EFEC;--warn:#B54708;--red:#B42318;--green:#1E6B3A;--green-bg:#E2F1E6;
@@ -308,11 +308,11 @@ dialog h2{font-size:20px;font-weight:700}
   <label class="field">Details<textarea id="nDetails" maxlength="4000" rows="4"></textarea></label>
   <div class="two">
    <label class="field">Category<select id="nCategory"></select></label>
-   <label class="field">Date<input id="nDate" type="date"></label>
+   <label class="field">Date<input id="nDate" type="date" min="1900-01-01" max="2199-12-31"></label>
   </div>
   <div class="two">
    <label class="field">Written by<input id="nBy" list="people" maxlength="60" autocomplete="off"></label>
-   <label class="field">Hide after<input id="nExpires" type="date"></label>
+   <label class="field">Hide after<input id="nExpires" type="date" min="1900-01-01" max="2199-12-31"></label>
   </div>
   <label class="check"><input type="checkbox" id="nPinned">Pin to the top</label>
   <p class="error" id="noteError" role="alert"></p>
@@ -333,7 +333,7 @@ dialog h2{font-size:20px;font-weight:700}
   <label class="field">Details<textarea id="mDetails" maxlength="10000" rows="6"></textarea></label>
   <div class="two">
    <label class="field">Category<select id="mCategory"></select></label>
-   <label class="field">Hide after<input id="mExpires" type="date"></label>
+   <label class="field">Hide after<input id="mExpires" type="date" min="1900-01-01" max="2199-12-31"></label>
   </div>
   <label class="check"><input type="checkbox" id="mPinned">Pin to the top</label>
   <p class="error" id="mineError" role="alert"></p>
@@ -365,7 +365,7 @@ dialog h2{font-size:20px;font-weight:700}
   </div>
   <div class="two">
    <label class="field">Estimated cost (₹)<input id="wCost" type="number" min="0" step=".01" inputmode="decimal"></label>
-   <label class="field">Due date<input id="wDue" type="date"></label>
+   <label class="field">Due date<input id="wDue" type="date" min="1900-01-01" max="2199-12-31"></label>
   </div>
   <label class="field">Repeats<select id="wRepeats"></select></label>
   <div id="wLogBox" class="field" hidden>Updates so far<div class="log" id="wLog"></div></div>
@@ -387,7 +387,7 @@ dialog h2{font-size:20px;font-weight:700}
   <h2 id="completeH" tabindex="-1">Mark complete</h2>
   <p class="hint" id="completeSub"></p>
   <div class="two">
-   <label class="field">Completed on<input id="cDate" type="date"></label>
+   <label class="field">Completed on<input id="cDate" type="date" min="1900-01-01" max="2199-12-31"></label>
    <label class="field">Actual cost (₹)<input id="cCost" type="number" min="0" step=".01" inputmode="decimal"></label>
   </div>
   <label class="field">Done by<input id="cBy" list="people" maxlength="80" autocomplete="off"></label>
@@ -411,7 +411,7 @@ dialog h2{font-size:20px;font-weight:700}
    <label class="field">Repeats<select id="rRepeats"></select></label>
   </div>
   <div class="two">
-   <label class="field">Next due<input id="rDue" type="date"></label>
+   <label class="field">Next due<input id="rDue" type="date" min="1900-01-01" max="2199-12-31"></label>
    <label class="field">Remind days before<input id="rRemind" type="number" min="0" max="60" step="1" inputmode="numeric"></label>
   </div>
   <label class="field">Assigned to<input id="rAssigned" list="people" maxlength="80" autocomplete="off"></label>
@@ -432,12 +432,12 @@ dialog h2{font-size:20px;font-weight:700}
  <form id="doneForm" novalidate>
   <h2 id="doneH" tabindex="-1">Mark done</h2>
   <div class="two">
-   <label class="field">Done on<input id="dDate" type="date"></label>
+   <label class="field">Done on<input id="dDate" type="date" min="1900-01-01" max="2199-12-31"></label>
    <label class="field"><span id="dAmountLabel">Amount (₹)</span><input id="dAmount" type="number" min="0" step=".01" inputmode="decimal"></label>
   </div>
   <label class="field">Done by<input id="dBy" list="people" maxlength="80" autocomplete="off"></label>
   <label class="field">Note<textarea id="dNote" maxlength="1000" rows="2"></textarea></label>
-  <label class="field">Next due<input id="dNext" type="date"></label>
+  <label class="field">Next due<input id="dNext" type="date" min="1900-01-01" max="2199-12-31"></label>
   <p class="error" id="doneError" role="alert"></p>
   <div class="actions">
    <button type="button" class="btn" data-close>Cancel</button>
@@ -456,11 +456,11 @@ dialog h2{font-size:20px;font-weight:700}
    <label class="field">Status<select id="sStatus"></select></label>
   </div>
   <div class="two">
-   <label class="field">Date<input id="sStart" type="date"></label>
+   <label class="field">Date<input id="sStart" type="date" min="1900-01-01" max="2199-12-31"></label>
    <label class="field">Time<input id="sTime" type="time"></label>
   </div>
   <div class="two">
-   <label class="field">End or arrival date<input id="sEnd" type="date"></label>
+   <label class="field">End or arrival date<input id="sEnd" type="date" min="1900-01-01" max="2199-12-31"></label>
    <label class="field">Place<input id="sPlace" maxlength="120" autocomplete="off"></label>
   </div>
   <label class="field">People<input id="sPeople" list="people" maxlength="200" autocomplete="off"></label>
@@ -561,6 +561,6 @@ dialog h2{font-size:20px;font-weight:700}
   window.addEventListener('load', function () { setTimeout(rescue, 8000); });
 })();
 </script>
-<script src="app.js?v=1.5.3"></script>
+<script src="app.js?v=1.5.4"></script>
 </body>
 </html>

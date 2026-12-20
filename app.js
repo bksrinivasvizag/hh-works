@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.5.3';
+const APP_VERSION = '1.5.4';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -90,8 +90,10 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const pad = n => String(n).padStart(2, '0');
 const utc = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
 const fromUtc = time => new Date(time).toISOString().slice(0, 10);
+// A real date as YYYY-MM-DD. Years outside 1900-2199 are not taken as dates: a date box that was
+// cleared or half typed on some phones holds values such as 0001-01-01.
 function isIso(text) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text || '')) return false;
+  if (!/^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(text || '')) return false;
   const time = utc(text);
   return Number.isFinite(time) && fromUtc(time) === text;
 }
@@ -134,13 +136,14 @@ function parseDateText(text) {
     const month = MONTHS.findIndex(name => name.toLowerCase() === match[2].toLowerCase());
     if (month >= 0) iso = match[3] + '-' + pad(month + 1) + '-' + pad(match[1]);
   }
-  return isIso(iso) ? iso : value;
+  // Written like a date but not a real one (such as 0001-01-01 or 31-02-2026): treat it as no date.
+  return isIso(iso) ? iso : match ? '' : value;
 }
 const EPOCH = {false: Date.UTC(1899, 11, 30), true: Date.UTC(1904, 0, 1)};
 const isoFromSerial = (serial, date1904) => fromUtc(EPOCH[Boolean(date1904)] + Math.floor(serial) * 86400000);
 const serialFromIso = (iso, date1904) => (utc(iso) - EPOCH[Boolean(date1904)]) / 86400000;
 function showDate(iso, options = {}) {
-  if (!isIso(iso)) return iso || '';
+  if (!isIso(iso)) return /^\d{1,4}-\d{1,2}-\d{1,2}$/.test(iso || '') ? '' : iso || '';
   const day = new Date(utc(iso));
   let text = day.getUTCDate() + ' ' + MONTHS[day.getUTCMonth()];
   if (options.weekday) text = DAYS[day.getUTCDay()] + ' ' + text;
@@ -344,7 +347,11 @@ function readLists(book, grid) {
 }
 function convert(value, kind, date1904) {
   if (isBlank(value)) return '';
-  if (kind === 'date') return typeof value === 'number' ? isoFromSerial(value, date1904) : parseDateText(value);
+  if (kind === 'date') {
+    if (typeof value !== 'number') return parseDateText(value);
+    const iso = value >= 1 ? isoFromSerial(value, date1904) : '';
+    return isIso(iso) ? iso : '';
+  }
   if (kind === 'num' || kind === 'int') {
     if (typeof value === 'number') return value;
     const number = Number(String(value).replace(/[,₹\s]/g, ''));
@@ -1107,8 +1114,22 @@ function renderNotes() {
   drawNotes(paneOf('notes', 'shared'), paneState('notes', 'shared'));
   if (vault && mineShown('notes')) renderMyNotes(paneOf('notes', 'mine'));
 }
+// When each shared note was last added or changed, and by whom, from the History sheet
+// (one row per change, oldest first, time as YYYY-MM-DD HH:MM on the device that saved it).
+function noteTimes() {
+  const times = new Map();
+  for (const row of book.data.History) {
+    if (row.sheet === 'Notes' && row.id && /^(Added|Edited)/.test(row.action) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(row.when ?? ''))) {
+      times.set(row.id, {when: String(row.when), who: row.who});
+    }
+  }
+  return times;
+}
+const lastUpdated = (time, writer) => time ? 'Last updated ' + showStamp(time.when) + (time.who && !same(time.who, writer) ? ' by ' + time.who : '') : '';
+const showStamp = when => showDate(when.slice(0, 10)) + ', ' + showTime(when.slice(11, 16));
+const localStamp = iso => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : stamp(iso); };
 function drawNotes(pane, st) {
-  const today = todayIso();
+  const today = todayIso(), times = noteTimes();
   const query = part(pane, 'search').value.trim().toLowerCase();
   const categories = [...new Set([...listOf('Note categories'), ...book.data.Notes.map(note => note.category).filter(Boolean)])];
   const options = ['All', ...categories, 'Hidden'];
@@ -1130,7 +1151,7 @@ function drawNotes(pane, st) {
       note.pinned === 'Yes' ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null),
     titleButton(note.title || '(No title)', note.by ? h('span', {class: 'by'}, ' (' + note.by + ')') : null),
     note.details ? h('p', {class: 'body'}, note.details) : null,
-    h('p', {class: 'meta'}, [showDate(note.date), hidden(note) ? 'hidden after ' + showDate(note.expires) : '']
+    h('p', {class: 'meta'}, [showDate(note.date), lastUpdated(times.get(note.id), note.by), hidden(note) ? 'hidden after ' + showDate(note.expires) : '']
       .filter(Boolean).join(' · ')));
   const pinned = notes.filter(note => note.pinned === 'Yes');
   const rest = notes.filter(note => note.pinned !== 'Yes');
@@ -1143,7 +1164,6 @@ function drawNotes(pane, st) {
 }
 
 let lockPrepared = false, lockIsNew = false;
-const localDay = time => { const date = new Date(time); return Number.isNaN(date.getTime()) ? '' : date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()); };
 let lockChosenNew = false;
 function prepareLock(startNew) {
   lockPrepared = true;
@@ -1185,7 +1205,7 @@ function renderMyNotes(pane) {
       note.g || note.p ? h('div', {class: 'row'}, note.g ? tag(note.g) : null, note.p ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null) : null,
       titleButton(note.t || '(No title)'),
       note.d ? h('p', {class: 'body'}, note.d) : null,
-      h('p', {class: 'meta'}, [note.u ? 'Changed ' + showDate(localDay(note.u)) : '', hidden(note) ? 'hidden after ' + showDate(note.x) :
+      h('p', {class: 'meta'}, [localStamp(note.u) ? 'Last updated ' + showStamp(localStamp(note.u)) : '', hidden(note) ? 'hidden after ' + showDate(note.x) :
         isIso(note.x) ? 'hides after ' + showDate(note.x) : ''].filter(Boolean).join(' · ')));
   const pinned = shown.filter(item => item.note.p), rest = shown.filter(item => !item.note.p);
   list.replaceChildren(...[
@@ -1521,10 +1541,23 @@ function openNote(note = null) {
   $('noteDelete').hidden = !note;
   openDialog($('noteDialog'));
 }
+// Checked before every form's own save: a date box that holds something other than a real date
+// (some phones leave 0001-01-01 after a date is cleared) stops the save and says which box.
+document.addEventListener('submit', event => {
+  const form = event.target;
+  const bad = [...form.querySelectorAll('input[type=date]')].find(input => !input.closest('[hidden]') && input.value && !isIso(input.value));
+  if (!bad) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const name = bad.closest('label')?.firstChild?.textContent?.trim() || 'date';
+  const error = form.querySelector('.error');
+  if (error) error.textContent = 'The “' + name + '” is not a real date. Pick the date again, or clear it.';
+  bad.focus();
+}, true);
 $('noteForm').addEventListener('submit', event => {
   event.preventDefault();
   const values = {title: textValue($('nTitle')), details: $('nDetails').value.trim(), category: $('nCategory').value,
-    date: $('nDate').value || (editingNote ? editingNote.date ?? '' : todayIso()), by: textValue($('nBy')),
+    date: $('nDate').value, by: textValue($('nBy')),
     expires: $('nExpires').value, pinned: $('nPinned').checked ? 'Yes' : ''};
   if (!values.title && !values.details) { $('noteError').textContent = 'Write a title or some details.'; return; }
   if (editingNote && !isIso(editingNote.date) && !$('nDate').value) values.date = editingNote.date ?? '';
