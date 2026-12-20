@@ -1,7 +1,7 @@
 // HH Notes & Works: notes, works, routines and schedules kept in one Excel file in OneDrive.
 // Works offline; changes wait on the device and are merged into the latest copy of the file.
 'use strict';
-const APP_VERSION = '1.5.4';
+const APP_VERSION = '1.5.5';
 const $ = id => document.getElementById(id);
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
@@ -1125,7 +1125,7 @@ function noteTimes() {
   }
   return times;
 }
-const lastUpdated = (time, writer) => time ? 'Last updated ' + showStamp(time.when) + (time.who && !same(time.who, writer) ? ' by ' + time.who : '') : '';
+const lastUpdated = (time, writer) => time ? 'Last updated ' + showStamp(time.when) + (time.who && String(time.who).trim().toLowerCase() !== String(writer ?? '').trim().toLowerCase() ? ' by ' + time.who : '') : '';
 const showStamp = when => showDate(when.slice(0, 10)) + ', ' + showTime(when.slice(11, 16));
 const localStamp = iso => { const date = new Date(iso); return Number.isNaN(date.getTime()) ? '' : stamp(iso); };
 function drawNotes(pane, st) {
@@ -1150,9 +1150,9 @@ function drawNotes(pane, st) {
     h('div', {class: 'row'}, note.category ? tag(note.category) : null, ui.freshNotes.has(note.key) ? h('span', {class: 'new'}, 'New') : null,
       note.pinned === 'Yes' ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null),
     titleButton(note.title || '(No title)', note.by ? h('span', {class: 'by'}, ' (' + note.by + ')') : null),
-    note.details ? h('p', {class: 'body'}, note.details) : null,
     h('p', {class: 'meta'}, [showDate(note.date), lastUpdated(times.get(note.id), note.by), hidden(note) ? 'hidden after ' + showDate(note.expires) : '']
-      .filter(Boolean).join(' · ')));
+      .filter(Boolean).join(' · ')),
+    note.details ? h('p', {class: 'body note-text'}, note.details) : null);
   const pinned = notes.filter(note => note.pinned === 'Yes');
   const rest = notes.filter(note => note.pinned !== 'Yes');
   // replaceChildren writes null as the text "null", so leave empty sections out.
@@ -1204,9 +1204,9 @@ function renderMyNotes(pane) {
     : card(() => openMine(row, note),
       note.g || note.p ? h('div', {class: 'row'}, note.g ? tag(note.g) : null, note.p ? h('span', {class: 'end'}, icon('pin', 18, 'Pinned')) : null) : null,
       titleButton(note.t || '(No title)'),
-      note.d ? h('p', {class: 'body'}, note.d) : null,
       h('p', {class: 'meta'}, [localStamp(note.u) ? 'Last updated ' + showStamp(localStamp(note.u)) : '', hidden(note) ? 'hidden after ' + showDate(note.x) :
-        isIso(note.x) ? 'hides after ' + showDate(note.x) : ''].filter(Boolean).join(' · ')));
+        isIso(note.x) ? 'hides after ' + showDate(note.x) : ''].filter(Boolean).join(' · ')),
+      note.d ? h('p', {class: 'body note-text'}, note.d) : null);
   const pinned = shown.filter(item => item.note.p), rest = shown.filter(item => !item.note.p);
   list.replaceChildren(...[
     pinned.length ? h('h2', {class: 'sec'}, 'Pinned') : null,
